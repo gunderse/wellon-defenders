@@ -21,9 +21,9 @@ export const SCENES = {
       ['ouldeon', 'Good evening. You have found the Far Reach, or it has found you. Either way, sit. You are the Reeve now: keeper of this road, and of this hearth. The hearth is warm, and it will need to stay that way.'],
       ['ouldeon', 'East of here the trees have gone grey. The well water tastes of copper. The Wither does not hurry. It does not need to.'],
       ['ouldeon', 'What comes up your road this spring were farmers once. Black eyes now, and a walk like a clock winding down. Turn them back. Do not hate them.'],
-      ['erwin', "I brought the ember from the forge. Build what you need, Reeve. My hammer can hold the road while your towers go up."],
+      ['erwin', "I brought the ember. Build what you need, Reeve. My hammer will hold the road while your towers go up."],
       ['ouldeon', 'And somewhere behind them, Lord Breck smells a profit. Some men always do. Begin.'],
-      ["ouldeon", "One more thing. The fire in your hearth came from Erwin's mother's coal, carried out of a burning house. Fires like that are rare. Things in the dark can smell them."],
+      ["ouldeon", "One more thing. The fire in your hearth was lit from an ember Erwin's mother gave him. Fires like that are rare. Things in the dark can smell them."],
     ],
   },
   held0: {
@@ -32,8 +32,8 @@ export const SCENES = {
       ['ouldeon', 'Hmm. The road held. People usually say that right before it doesn\'t.'],
       ['erwin', 'Breck\'s men ran home with light pockets. They\'ll remember this hill.'],
       ['ouldeon', 'Summer turns to gold, and gold draws birds. Sleep while you can.'],
-      ["erwin", "One of the deserters said Breck was paid to bring back a coal. Not crowns. A coal."],
-      ["ouldeon", "Who pays a man like Breck in advance? Hold that question. It gets heavier."],
+      ["erwin", "Breck was paid before he ever marched, Reeve. Paid in advance, to bring back our fire."],
+      ["ouldeon", "Who pays a man like Breck before the work is done? Hold on to that question. It grows heavier."],
     ],
   },
   goldturn: {
@@ -50,7 +50,7 @@ export const SCENES = {
     lines: [
       ['ouldeon', 'The great bird went home angry. Angry birds come back.'],
       ['ouldeon', 'But something heavier walks ahead of them now. You will hear it before you see it.'],
-      ["erwin", "The birds never looked at the towers. Only the fire."],
+      ["erwin", "They'll be back. Birds always remember where the warm places are."],
     ],
   },
   ironmonth: {
@@ -99,7 +99,7 @@ Object.assign(SCENES, {
     title: 'A deserter talks', kicker: 'Greenrise, halfway', look: 'spring',
     lines: [
       ['ouldeon', 'Your militia caught one of Breck\'s men in the ditch. He is very young and very talkative.'],
-      ['erwin', 'He says Breck isn\'t after the market. He wants the fire. My mother\'s coal.'],
+      ['erwin', 'He says Breck isn\'t after the market. He wants the fire. My mother\'s ember.'],
       ['ouldeon', 'A fire is a strange thing to steal. Unless someone has told you what it is worth.'],
     ],
   },
@@ -115,7 +115,7 @@ Object.assign(SCENES, {
     title: 'The light shines', kicker: 'Ironmonth, halfway', look: 'iron',
     lines: [
       ['ouldeon', 'Dreid stopped on the ridge tonight and looked down at your hearth for a long time.'],
-      ['erwin', 'My mother carried that coal out of a burning house with her bare hands. Nobody takes it now.'],
+      ['erwin', 'That ember is the last thing my mother gave me. Nobody takes it.'],
       ['ouldeon', 'Stone wants a heart to walk. Dreid thinks your fire would do. Dreid is probably right.'],
     ],
   },
@@ -135,13 +135,13 @@ export const HERO_MID = {
     'I watched farmers turn grey once. I ran. I am not running now.',
     'The Augers nest where my people slept. When this is done, I will burn the nest.',
     'Dreid. I know that walk. I broke once in front of it. Erwin told me to keep walking.',
-    'Thenmore is warm tonight. I am not afraid of the cold.',
+    'In the forest we kept one fire lit all winter. I know how to keep a fire, Reeve.',
   ],
   simonus: [
-    'I played for a farmer tonight. He remembered his daughter\'s name. I forgot the name of a town.',
+    'I played for a farmer tonight. He remembered his daughter\'s name, and he wept. Happy tears, I think.',
     'The birds sing too, you know. Badly. Every one of them in a different key.',
-    'Every song costs me something. I keep a list of what. Then I lose the list.',
-    'If I forget all of it, Reeve, tell me this year happened. I would like to have been here.',
+    'I played a jig at the golems. Not one of them danced. Tough crowd, stone.',
+    'Snow muffles a lute something awful. I will just have to play louder.',
   ],
   pike: [
     'Breck\'s writ of passage is a forgery. I know. I made it. Not for him, mind.',
@@ -152,7 +152,7 @@ export const HERO_MID = {
   fox: [
     'Breck\'s purse is lighter tonight. You are welcome.',
     'By day I sit at a lord\'s table and listen. Someone there is paying the Augers.',
-    'Keeper Marek made my mask. The Keepers would not like Dreid at all.',
+    'A Keeper made my mask. The Keepers have no love for Dreid, and neither do I.',
     'Cassius Wren is at a dinner tonight, bored to tears. The Fox is here.',
   ],
   eryss: [
@@ -211,7 +211,7 @@ Object.assign(SCENES, {
     lines: [
       ['ouldeon', 'This was a village in the trees once. Rope bridges, platforms, braziers. Dreid\'s army came. Now it is this.'],
       ['gideon', 'My people built here for longer than anyone remembers. The Augers have the tallest tree now. I want it back.'],
-      ['ouldeon', 'The old cover still stands. Your towers will see further here. So will the things that walk with the dead.'],
+      ['ouldeon', 'The old platforms still stand. Your towers will see further from up there. So will the Augers.'],
     ],
   },
   greyveil: {
@@ -224,9 +224,11 @@ Object.assign(SCENES, {
   },
 });
 // A hero's first time on your road: played the first time each is chosen. Lines are drafts, built on
-// the story bible: Gideon is the Last Forestman, and Erwin forged his sword, Thenmore (its only name,
-// Eric 19 Dec: never call it anything else; "I came anyhow" is Gideon's creed, not a name). Simonus's song gives listeners back their memories and
-// takes his own; he woke in a field four years ago; his instrument is carved from the Great Oak.
+// the story bible: Gideon is the Last Forestman ("I came anyhow" is his creed). Eric 20 Dec: don't
+// mention Thenmore with Gideon; that part of his story is unfinished. Simonus's song gives listeners
+// back their memories and takes his own, but he doesn't remember his past, doesn't realise it, and
+// doesn't understand the cost (Eric 20 Dec); only others hint at it. Erwin's mother gave him the
+// ember; she never carried it in her bare hands (Eric 20 Dec).
 // Pike Daggert is a forger, five foot two and a half, with a ship, the Wren, and a first mate, Galley.
 // The Fox is a nobleman by day and a masked thief by night; a Keeper made the mask, and its ear tore in
 // Aldenmere. Eryss is the twelfth warden of Greyveil; her mother Queen Morwen held the ward sixty years;
@@ -237,7 +239,7 @@ Object.assign(SCENES, {
     lines: [
       ['ouldeon', 'You will not see this one arrive. That is rather the point.'],
       ['gideon', 'The forestmen are gone, Reeve. All but one. I have watched your road from the trees for three days.'],
-      ['gideon', 'Erwin made my sword from twenty years of scrap. Its name is Thenmore. I was not enough. I came anyhow.'],
+      ['gideon', 'When the forest burned, I could not save it. I was not enough. I came anyhow.'],
       ['ouldeon', 'Treat the trees kindly while the forestman is here. They are on loan.'],
     ],
   },
@@ -245,8 +247,9 @@ Object.assign(SCENES, {
     title: 'A song on the road', kicker: 'A hero joins', look: 'gold', hero: true,
     lines: [
       ['ouldeon', 'A bard. Of course. Every hearth in the Reach gets one in the end, like damp.'],
-      ['simonus', 'Damp does not keep time, old one. I do. This lute was carved from your own Oak, or so I am told. I woke in a field four years ago, and I remember very little before it.'],
-      ['simonus', 'When I play, people remember who they were. Even the grey ones on your road, for a moment. It costs me a little each time. Play on, I say.'],
+      ['simonus', 'Damp does not keep time, old one. I do. Simonus, at your service. Pale lute, sweet voice, and a song for every road.'],
+      ['simonus', 'When I play, people remember who they were. Even the grey ones on your road, for a moment. Lovely, isn\'t it? Play on, I say.'],
+      ['ouldeon', 'He woke in a field four years ago with that lute and nothing else. He has never once wondered why. I have.'],
     ],
   },
   'meet-pike': {
@@ -291,8 +294,8 @@ export const barkKey = (hero, when, i) => `bark-${hero}-${when}-${i + 1}`;
 // character should say something in character"). Drafts; voiced as pick-<hero>.
 export const HERO_PICK = {
   erwin: "Twenty years at the anvil and the fire never once went out. Point me at the road.",
-  gideon: "Thenmore and I have walked worse roads than this. I'll be in the trees.",
-  simonus: "Pick me, and I'll sing. I may forget why, but I'll sing.",
+  gideon: "I have walked worse roads than this one. Put me in the trees and watch the road go quiet.",
+  simonus: "Pick me and I'll sing. Every road deserves a song, and this one needs several.",
   pike: "Pike Daggert, captain of the Wren. My papers say I'm a hero. I wrote them, but still.",
   fox: "The Fox, at your service. Don't check your pockets until after the battle.",
   eryss: "I have read every account of the Wither ever written. Let us give it a better ending.",
@@ -315,8 +318,8 @@ export const cameoKey = (hero, i) => `cameo-${hero}-${i + 1}`;
 // Keys reply-<hero>-<cameo> for a pair, reply-<hero>-<n> for a general one.
 export const CAMEO_REPLIES = {
   erwin: { gideon: 'Keep walking, forestman.', simonus: 'Play loud enough for both of us.', pike: 'Is that coin real, Pike?', fox: 'Give it back when the road is clear.', eryss: 'Glad of the ward, Warden.', any: ['Good timing.', 'Stay close, then.'] },
-  gideon: { erwin: 'Thenmore remembers your forge.', simonus: 'Your song again. I still know the words.', fox: 'I heard you coming. Barely.', any: ['Welcome to the trees.', 'Quiet, now. Watch the road.'] },
-  simonus: { erwin: 'Erwin! A verse about a hammer, then.', gideon: 'The forestman! I wrote you a song. I forget it.', eryss: 'Warden. Do you know me? I feel I should.', any: ['An audience!', 'Stay for the chorus.'] },
+  gideon: { erwin: 'Erwin. You taught me to keep walking.', simonus: 'Your song again. I still know the words.', fox: 'I heard you coming. Barely.', any: ['Welcome to the trees.', 'Quiet, now. Watch the road.'] },
+  simonus: { erwin: 'Erwin! A verse about a hammer, then.', gideon: 'The forestman! I have a song about you. Well, about trees.', eryss: 'Warden! You look like a ballad I have not written yet.', any: ['An audience!', 'Stay for the chorus.'] },
   pike: { fox: 'Hands where I can see them, thief.', erwin: 'Smith! I could use a new anchor.', any: ['Ha! The more the merrier.', 'Mind the cannon.'] },
   fox: { pike: 'Pike Daggert. Still forging other men\'s names?', eryss: 'A warden out of her castle. The stars must be odd tonight.', any: ['I was never here, either.', 'Charmed. Truly.'] },
   eryss: { simonus: 'Your song moves the stars, bard.', gideon: 'Last of the forestmen. Not the last of anything else.', any: ['The cage is not the castle.', 'I read you in the stars this morning.'] },
@@ -338,7 +341,7 @@ export const bossLineKey = (hero, boss) => (BOSS_LINES[hero] && BOSS_LINES[hero]
 // (Erwin already speaks in them). Keys held<n>-<hero>. Drafts.
 export const HELD_LINES = {
   gideon: ['The first road I have held since the forest burned. It will not be the last.', 'Augers in the open. The forest taught me patience with birds.', 'Dreid burned my home. I am glad to have made Dreid walk away.', 'A year. Erwin would say keep walking. I will.'],
-  simonus: ['A good first verse. The song gets harder from here, they always do.', 'Gold fields, brown wings. I will make something of it, if I can remember it.', 'Stone does not listen to music. I played anyway.', 'A whole year. Write it down for me, Reeve. I may forget.'],
+  simonus: ['A good first verse. The song gets harder from here, they always do.', 'Gold fields, brown wings. I will have a song of it by Ironmonth.', 'Stone does not listen to music. I played anyway.', 'A whole year! Someone should write it down. I will sing it instead.'],
   pike: ['First job done, and nobody paid me. Story of my life.', 'Birds. I hate birds. Always have.', "Iron's honest. Doesn't lie, doesn't forge. I almost respect it.", 'A year without a forged word. Galley will never believe it.'],
   fox: ['Not a single purse lifted all season. I am almost proud.', 'The big bird had a gold ring on one claw. Had.', 'Dreid wears gold. Dreid will notice some of it missing.', "A year of honest work. Don't tell anyone in Aldenmere."],
   eryss: ['The first season holds. My mother would have said: again.', 'The birds fly against the stars tonight. I do not like it.', 'Iron and stone. A ward is neither, and it held.', 'A year. The cage is not the castle, Reeve, and the road is not the cage.'],

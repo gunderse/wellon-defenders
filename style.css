@@ -1613,3 +1613,105 @@ html, body, canvas, button { -webkit-tap-highlight-color: transparent; }
 #hview .hscene { margin: 0; flex: none; width: min(100vw, calc(100dvh * 360 / 230)); aspect-ratio: 360 / 230; height: auto; max-height: 100dvh; border-radius: 0; }
 #hview.port .hscene { position: absolute; left: 50%; top: 50%; width: min(100dvh, calc(100vw * 360 / 230)); transform: translate(-50%, -50%) rotate(90deg); }
 #hview .hclose { position: fixed; left: max(10px, env(safe-area-inset-left)); top: max(10px, env(safe-area-inset-top)); z-index: 61; }
+/* v0.45: square painted tiles (ic-b-*, ic-f-*) shown in round frames are zoomed past their own
+   square edges and clipped to a circle, so no corner of the tile shows (Eric, 20 Dec). */
+.hchip img[src*="art/ic-b-"], .hchip img[src*="art/ic-f-"], .trpic img[src*="art/ic-b-"], .trpic img[src*="art/ic-f-"],
+.jdisc img[src*="art/ic-"], .jrow img[src*="art/ic-"] { transform: scale(1.34); clip-path: circle(37%); border-radius: 0 !important; object-fit: cover; }
+.hchip img[src$=".svg"], .trpic img[src$=".svg"], .jdisc img[src$=".svg"] { object-fit: contain; border-radius: 0; transform: scale(.82); filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
+/* (the round title buttons keep their own wooden ring behind an SVG icon) */
+.jdisc:has(img[src$=".svg"]) { background: radial-gradient(circle at 50% 35%, #5a3d24, #2a1b0f 75%) !important; }
+/* The game speed: slower, the speed itself (tap for 1x), faster, in one carved pill. */
+#ctl .spdgrp { display: flex; align-items: center; border-radius: 26px; background: linear-gradient(#5a3d24, #2a1b0f); box-shadow: 0 0 0 2px #b08a3a, 0 3px 6px rgba(0,0,0,.45); padding: 0 2px; }
+#ctl .spdgrp #slower, #ctl .spdgrp #faster { width: 26px !important; height: 40px !important; border-radius: 20px; background: none !important; box-shadow: none !important; color: #f3d892; font: 400 22px/1 Lilita, Nunito, sans-serif; padding: 0; }
+#ctl .spdgrp #slower:disabled, #ctl .spdgrp #faster:disabled { opacity: .3; }
+#ctl .spdgrp #speed { width: 42px; height: 42px; }
+body.wide #ctl .spdgrp #speed { width: 42px; height: 42px; }
+/* No double-tap zoom on the field or the buttons (Eric's phone, 20 Dec). */
+html, body, canvas, button, #ctl, #spells, #pop, #overlay { touch-action: manipulation; }
+#game { touch-action: none; }
+/* The thin dark circle Eric kept seeing: the ring menu's holder kept the 1px border of the old
+   box-shaped menu, which border-radius drew as a circle. */
+#pop, #pop.build, #pop:not(.build), #pop.three, #pop.many { border: 0 !important; outline: 0 !important; }
+/* Ring icons in place of plain stars: the two master towers side by side, the master tower with a
+   crown for Mastery, and a gold burst for the tower's power. */
+#pop .ring .rbtn .rsplit { display: flex; align-items: flex-end; justify-content: center; margin-top: -4px; }
+#pop .ring .rbtn .rsplit img { width: 27px; height: 36px; object-fit: contain; }
+#pop .ring .rbtn .rsplit img + img { margin-left: -6px; }
+#pop .ring .rbtn .rmastery { position: relative; display: block; width: 38px; height: 38px; margin-top: -4px; }
+#pop .ring .rbtn .rmastery .oicon { width: 38px; height: 38px; margin: 0; object-fit: contain; }
+#pop .ring .rbtn .rmastery .rbadge { position: absolute; right: -8px; top: -8px; width: 20px; height: 20px; object-fit: contain; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+#pop .ring .rbtn .rpower { width: 34px; height: 34px; margin-top: -2px; }
+#pop .ring .rbtn.ability.off .rpower { filter: grayscale(1); opacity: .5; }
+/* Power buttons: every icon is a painted round medallion, so it fills its button edge to edge,
+   centred, with one gold rim; no pedestals, no frame inside a frame (Eric, 20 Dec). */
+#spells .spell:not(.hero) { background: none !important; border: 0 !important; box-shadow: 0 0 0 2px #b08a3a, 0 3px 6px rgba(0,0,0,.5) !important; display: grid; place-items: center; }
+#spells .spell:not(.hero) img { width: 100% !important; height: 100% !important; object-fit: cover; border-radius: 50%; margin: 0; }
+#spells .spell.ready:not(.hero) { box-shadow: 0 0 0 2.5px #f2cf6e, 0 3px 6px rgba(0,0,0,.5), 0 0 14px rgba(240,180,60,.6) !important; }
+/* A scene that opens from the field fades in over a second and a half, in layers. */
+#overlay.scenescreen.sfade { animation: sfadebg 1.1s ease-out both; }
+#overlay.scenescreen.sfade .sback { animation: sfadein 1.2s ease-out both; }
+#overlay.scenescreen.sfade .stitle { animation: srise .9s ease-out .55s both; }
+#overlay.scenescreen.sfade .stap, #overlay.scenescreen.sfade .sskip, #overlay.scenescreen.sfade .dclose { animation: sfadein .6s ease-out 1.2s both; }
+@keyframes sfadebg { from { background-color: rgba(10,7,4,0); } }
+@keyframes sfadein { from { opacity: 0; } }
+@keyframes srise { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { #overlay.scenescreen.sfade, #overlay.scenescreen.sfade * { animation-duration: .01s !important; animation-delay: 0s !important; } }
+/* The title difficulty line always keeps room for two lines, so choosing a difficulty never
+   moves the Begin button (Eric, 20 Dec). */
+.tcenter .diffs .small { min-height: 3.9em; display: flex !important; align-items: flex-start; justify-content: center; line-height: 1.3; }
+.tcenter .tbsub, .tbegin .tbsub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The growth tree holds one size whatever is picked (Eric, 20 Dec): the panel has a set height,
+   the card keeps its own fixed slot, names keep two lines of room, and the Mastery chips show a
+   crown (the Mastery mark) and a price that never wraps. */
+@media (min-width: 760px) { .panel.treepanel.dlg { height: min(700px, calc((100dvh - 32px) / var(--ui, 1))); } }
+@media (min-width: 760px) { .treepanel .tcard { overflow: hidden; } }
+.treepanel .tcard .tchead .kick { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.treepanel .tcard .tchead .otitle { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 18px; line-height: 1.1; }
+@media (min-width: 760px) { .treepanel .tcard .tchead .otitle { min-height: 2.2em; } }
+.treepanel .tcard .tchead > div { min-width: 0; }
+.treepanel .tcard .oblurb { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+@media (min-width: 760px) { .treepanel .tcard .oblurb { min-height: 5.2em; } }
+@media (min-width: 760px) { .treepanel .tnode .tname { min-height: 2.3em; } }
+.treepanel .tnode .tname { display: flex; align-items: center; justify-content: center; }
+.treepanel .tmast { white-space: nowrap; gap: 3px; }
+.treepanel .tmast .tstar { width: 14px; height: 14px; object-fit: contain; flex: none; }
+.treepanel .tmast .tcost { white-space: nowrap; }
+/* Small screens: the growth tree fits with no scrolling. Nodes shrink, the card keeps its head,
+   two lines of text and the two stats, and the step-by-step price list stays on bigger screens. */
+@media (max-width: 759px) {
+  .treepanel .tcard .tpath { display: none; }
+  .treepanel .tcard .oblurb { -webkit-line-clamp: 2; min-height: 2.6em; margin: 4px 0; }
+  .treepanel .tcard .tchead .oicon { width: 46px; height: 46px; }
+  .treepanel .tcard { padding-top: 8px; padding-bottom: 8px; }
+}
+@media (max-width: 559px) {
+  .treepanel .tnode .tpic { width: 50px !important; height: 50px !important; }
+  .treepanel .tnode .tpic .oicon { width: 40px !important; height: 40px !important; }
+  .treepanel .tnode { padding-top: 2px; padding-bottom: 2px; }
+}
+@media (max-height: 700px) and (max-width: 559px) {
+  .treepanel .tnode .tpic { width: 40px !important; height: 40px !important; }
+  .treepanel .tnode .tpic .oicon { width: 32px !important; height: 32px !important; }
+  .treepanel .tcard .tchead .oicon { width: 38px; height: 38px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .treepanel .tcard .oblurb { -webkit-line-clamp: 2; min-height: 0; }
+  .treepanel .tcard .tchead .oicon { width: 36px; height: 36px; }
+  .treepanel .tcard .tchead .otitle { font-size: 16px; }
+}
+@media (max-height: 700px) and (max-width: 559px) {
+  .treepanel .tcol > .tkind { display: none; }
+  .treepanel .tcol .tline { height: 6px !important; min-height: 0 !important; }
+  .treepanel .tnode { gap: 0 !important; }
+  .treepanel .tnode .tname { font-size: 11.5px; }
+  .treepanel .tchips { margin-bottom: 2px; }
+  .treepanel .tcard .oblurb { margin: 2px 0; }
+}
+@media (max-height: 700px) and (max-width: 559px) { .panel.treepanel.dlg .dbody { padding-top: 2px !important; padding-bottom: 2px !important; } .treepanel .tmasteries { margin-top: 2px !important; } }
+.hcard .oblurb.hfixed { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 3.9em; line-height: 1.3; }
+@media (max-height: 560px) and (orientation: landscape) { .hcard .oblurb.hfixed { -webkit-line-clamp: 2; min-height: 2.6em; } }
+.hcard .btn.gold { white-space: nowrap; min-height: 44px; }
+.hcard .btn.gold .ocost { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hcard .btn.gold { height: 44px; overflow: hidden; }
+.hcard .btn.gold > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (max-height: 700px) and (orientation: portrait) { .hcard .oblurb.hfixed { -webkit-line-clamp: 2; min-height: 2.6em; } .hcard .btn.gold { height: 40px; } }

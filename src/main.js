@@ -122,11 +122,21 @@ function setPaused(p, byPlayer = false) {
   pauseBtn.classList.toggle('on', p);
 }
 pauseBtn.addEventListener('click', () => setPaused(!paused, true));
-speedBtn.addEventListener('click', () => {
-  speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+// Faster and slower are separate, so going back to normal speed never passes through 10x
+// (Eric, 20 Dec). A tap on the speed itself goes straight back to 1x.
+const slowerBtn = document.getElementById('slower'), fasterBtn = document.getElementById('faster');
+function setSpeed(v) {
+  speed = SPEEDS.includes(v) ? v : 1;
   speedBtn.textContent = speed + 'x';
   speedBtn.classList.toggle('on', speed > 1);
-});
+  if (slowerBtn) slowerBtn.disabled = speed === SPEEDS[0];
+  if (fasterBtn) fasterBtn.disabled = speed === SPEEDS[SPEEDS.length - 1];
+}
+const stepSpeed = (d) => setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + d))]);
+speedBtn.addEventListener('click', () => setSpeed(speed > 1 ? 1 : 2));
+if (slowerBtn) slowerBtn.addEventListener('click', () => stepSpeed(-1));
+if (fasterBtn) fasterBtn.addEventListener('click', () => stepSpeed(1));
+setSpeed(speed);
 // Sound starts on the first tap (browsers ask for that); the choice to mute is kept.
 function setSound(on) {
   sound.setMuted(!on);
@@ -136,6 +146,11 @@ function setSound(on) {
 }
 soundBtn.addEventListener('click', () => { sound.unlock(); setSound(sound.isMuted()); });
 window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
+// No zooming the page by a double tap or a pinch: Safari ignores the viewport's "no zoom", and a
+// zoomed page could only be put back with a reload (Eric's phone, 20 Dec).
+for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+// The double tap itself is stopped by touch-action: manipulation in style.css, which keeps fast taps working.
 window.addEventListener('keydown', () => sound.unlock(), { capture: true });
 setSound(store.get(SOUND_KEY) !== false);
 const VOL_KEY = 'dtr-vol';
@@ -253,7 +268,7 @@ guideBtn.addEventListener('click', () => (guide.hidden ? showGuide() : hideGuide
 // Keys on a computer: Space pauses, F changes speed, 1–9 pick a tower for the open ring (press
 // again to build), U upgrades the selected tower, Delete demolishes it (press twice), Q and W ready
 // the spells, Enter sends the wave or calls it early, Escape closes what's open.
-const KEYS = [['Space', 'pause'], ['F', 'speed'], ['1–9', 'pick a tower, press again to build'], ['U', 'upgrade'], ['A', 'the tower\'s ability'], ['Delete', 'demolish (twice)'], ['Q / W', 'spells'], ['E', 'move the hero'], ['R', "the hero's skill"], ['Enter', 'send the wave'], ['Esc', 'close']];
+const KEYS = [['Space', 'pause'], ['F / D', 'faster / slower'], ['1–9', 'pick a tower, press again to build'], ['U', 'upgrade'], ['A', 'the tower\'s ability'], ['Delete', 'demolish (twice)'], ['Q / W', 'spells'], ['E', 'move the hero'], ['R', "the hero's skill"], ['Enter', 'send the wave'], ['Esc', 'close']];
 window.addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   if (ev.target && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName || '')) return;
@@ -265,7 +280,8 @@ window.addEventListener('keydown', (ev) => {
   }
   if (!overlay.hidden && S.phase !== 'wave') return; // a card is open: leave the keys to it
   const lower = k.toLowerCase();
-  if (lower === 'f') { speedBtn.click(); return; }
+  if (lower === 'f' || k === '+' || k === '=') { stepSpeed(1); return; }
+  if (lower === 'd' || k === '-') { stepSpeed(-1); return; }
   if (lower === 'q' && spellBtns.emberfall) { spellBtns.emberfall.click(); return; }
   if (lower === 'w' && spellBtns.watch) { spellBtns.watch.click(); return; }
   if (lower === 'e' && heroBtn) { heroBtn.click(); return; }
@@ -642,12 +658,12 @@ function renderPop() {
     if (master) {
       const cheapest = Math.min(...ups.map((u) => u.cost));
       ring.append(ringButton('opt master-open' + (S.crowns >= cheapest ? ' ready' : ''), -90, [
-        el('span', { class: 'rstar', text: '★' }), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
+        el('span', { class: 'rsplit' }, [el('img', { src: `art/tw-${t.kind}3a.webp`, alt: '' }), el('img', { src: `art/tw-${t.kind}3b.webp`, alt: '' })]), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
       ], () => showMasterCard(t), 'Choose a master path'));
     } else if (ups.length) {
       const up = ups[0], ok = canUpgrade(S, t, 0);
       ring.append(ringButton('opt up' + (ok ? ' ready' : ' off'), -90, [
-        up.mastery ? el('span', { class: 'rstar', text: '✦' }) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
+        up.mastery ? el('span', { class: 'rmastery' }, [el('img', { class: 'oicon', src: `art/tw-${t.kind}3${t.path ? 'b' : 'a'}.webp`, alt: '' }), el('img', { class: 'rbadge', src: 'art/ic-crown.webp', alt: '' })]) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
       ], () => { if (upgrade(S, t, 0)) renderPop(); }, `${up.mastery ? up.name : 'Upgrade to ' + up.name}, ${up.cost} crowns`));
     }
     // Right: what it aims at. Each tap moves to the next aim.
@@ -661,7 +677,7 @@ function renderPop() {
     if (hasAbility(t)) {
       const ab = ABILITIES[t.kind], ready = abilityReady(S, t), left = Math.ceil(abilityLeft(S, t));
       ring.append(ringButton('opt ability' + (ready ? ' ready' : ' off'), 180, [
-        el('span', { class: 'rstar', text: '✸' }), el('span', { class: 'oname', text: ab.name }),
+        el('img', { class: 'rpower', src: 'art/ui-ic-power.svg', alt: '' }), el('span', { class: 'oname', text: ab.name }),
         el('span', { class: 'ocost', text: ready ? 'Ready' : S.phase !== 'wave' ? 'In a wave' : `${left}s` }),
       ], () => { if (useAbility(S, t)) { abilityShown = null; renderPop(); } }, `${ab.name}: ${ab.blurb}. ${ready ? 'Ready' : S.phase !== 'wave' ? 'Used during a wave' : left + ' seconds to wait'}`));
     }
@@ -680,6 +696,7 @@ function renderPop() {
       el('p', { class: 'oblurb', text: (t.level > 2 ? masterOf(t).blurb : TOWERS[t.kind].blurb) + '.' }),
       nextUp ? statBars(t.kind, stats(t, S), nextUp) : statBars(t.kind, null, stats(t, S)),
       ...(hasAbility(t) ? [el('p', { class: 'oability' }, [el('b', { text: ABILITIES[t.kind].name + ': ' }), el('span', { text: ABILITIES[t.kind].blurb + '.' })])] : t.level === 2 && ABILITIES[t.kind] ? [el('p', { class: 'oability later', text: `At master level it learns ${ABILITIES[t.kind].name}.` })] : []),
+      ...(!master && ups.length && ups[0].mastery ? [el('p', { class: 'oability' }, [el('b', { text: 'Mastery, the last upgrade (the crowned button): ' }), el('span', { text: MASTERY.blurb + '.' })])] : []),
       ...(!PASSIVE[t.kind] ? [el('p', { class: 'tally', text: `This year: turned back ${t.kills || 0}, ${Math.round(t.dealt || 0)} harm done` })] : []),
       ...(armed ? [el('p', { class: 'ohint short', text: `Tap ✕ again to demolish it for ${pullDownRefund(t, S)} crowns.` })]
         : !ups.length && t.level === 2 && TOWERS[t.kind].masters ? [el('p', { class: 'ohint', text: 'A master path opens for it from Goldturn on.' })]
@@ -1177,7 +1194,7 @@ const standalone = () => { try { return matchMedia('(display-mode: standalone)')
 // Ouldeon's line is a draft. The lot places are Claude's.
 const LOTS = {
   counting: [96, 118, 'hs-cottage1'], smithy: [266, 116, 'hs-cottage2'], keepers: [62, 176, 'hs-cottage3'],
-  forgeyard: [300, 178, 'hs-cottage2'], lamphall: [128, 206, 'hs-cottage3'], cross: [232, 206, 'hs-cottage1'],
+  forgeyard: [272, 178, 'hs-cottage2'], lamphall: [128, 206, 'hs-cottage3'], cross: [212, 208, 'hs-cottage1'],
 };
 const HW = 360, HH = 230;
 const pct = (x, y, w) => `left:${(x / HW) * 100}%;top:${(y / HH) * 100}%;width:${(w / HW) * 100}%`;
@@ -1191,28 +1208,11 @@ const HAM_BG = () => `<svg class="hbg" viewBox="0 0 ${HW} ${HH}" preserveAspectR
 <radialGradient id="hvig" cx=".5" cy=".55" r=".75"><stop offset=".6" stop-color="#1a120a" stop-opacity="0"/><stop offset="1" stop-color="#1a120a" stop-opacity=".45"/></radialGradient>
 <pattern id="hgrass" patternUnits="userSpaceOnUse" width="90" height="90"><image href="art/gr-spring.webp" width="90" height="90"/></pattern>
 <pattern id="hdirt" patternUnits="userSpaceOnUse" width="64" height="64"><image href="${dirtURL()}" width="64" height="64"/></pattern></defs>
-<rect width="${HW}" height="${HH}" fill="url(#hsky)"/>
-<circle cx="292" cy="30" r="22" fill="#fff6d8" opacity=".35"/><circle cx="292" cy="30" r="13" fill="#fff1c4" opacity=".95"/>
-<g fill="#fbeccb" opacity=".7"><ellipse cx="70" cy="22" rx="34" ry="5"/><ellipse cx="92" cy="18" rx="20" ry="5"/><ellipse cx="210" cy="30" rx="40" ry="4"/><ellipse cx="236" cy="26" rx="18" ry="4"/></g>
-<path d="M0 54 L22 40 L40 48 L66 28 L92 46 L118 36 L150 50 L176 30 L206 44 L232 24 L262 42 L290 34 L318 46 L340 32 L360 42 V80 H0Z" fill="#a9a4a0" opacity=".55"/>
-<path d="M66 28 L74 34 L70 36 L80 38 L92 46 M232 24 L240 31 L236 33 L246 36" stroke="#f4efe6" stroke-width="1.4" fill="none" opacity=".7"/>
-<path d="M0 64 Q40 46 84 58 T170 52 T250 58 T360 50 V90 H0Z" fill="#8f9c74" opacity=".8"/>
-<rect y="40" width="${HW}" height="40" fill="url(#hhaze)"/>
-<path d="M0 74 Q70 60 150 72 T290 66 T360 72 V100 H0Z" fill="#6f8648"/>
-<rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgr)"/>
-<rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgrass)" opacity=".92"/>
+<rect width="${HW}" height="${HH}" fill="#6f8648"/>
+<image href="art/hs-valley.webp" x="0" y="-25" width="${HW}" height="270" preserveAspectRatio="xMidYMid slice"/>
 <rect width="${HW}" height="${HH}" fill="url(#hglow)"/>
-<g class="hriver">
-<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#5b4a2e" stroke-width="22" fill="none" opacity=".45" stroke-linecap="round"/>
-<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#7d8f5a" stroke-width="18" fill="none" opacity=".6" stroke-linecap="round"/>
-<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="url(#hwater)" stroke-width="13" fill="none" stroke-linecap="round"/>
-<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#2e5361" stroke-width="13" fill="none" opacity=".25" stroke-dasharray="1 3" />
-<path class="flow" d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#e6f6fb" stroke-width="1.6" fill="none" stroke-dasharray="3 14" opacity=".85" transform="translate(-2.5 0)"/>
-<path class="flow f2" d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#cfeaf3" stroke-width="1.2" fill="none" stroke-dasharray="6 19" opacity=".7" transform="translate(3 0)"/>
-<g fill="#8a8478" stroke="#4f4a40" stroke-width=".6"><ellipse cx="333" cy="104" rx="3.2" ry="2"/><ellipse cx="322" cy="170" rx="2.6" ry="1.7"/><ellipse cx="327" cy="198" rx="3.6" ry="2.2"/><ellipse cx="305" cy="128" rx="2.4" ry="1.5"/><ellipse cx="341" cy="90" rx="2" ry="1.3"/></g>
-<g stroke="#3d5a2a" stroke-width="1" stroke-linecap="round"><path d="M300 120 l-2 -6 M302 121 l1 -7 M304 120 l3 -5"/><path d="M330 214 l-2 -6 M332 215 l1 -7 M334 214 l3 -5"/><path d="M337 140 l-2 -6 M339 141 l1 -7"/></g>
-</g>
-<g class="hbridge" transform="translate(313 148) rotate(-12)"><rect x="-13" y="-5" width="26" height="10" rx="1.5" fill="#8a6238" stroke="#4a3018" stroke-width=".8"/><path d="M-9 -5 V5 M-4 -5 V5 M1 -5 V5 M6 -5 V5 M11 -5 V5" stroke="#5e3f20" stroke-width=".7"/><path d="M-13 -5 H13 M-13 5 H13" stroke="#3a2512" stroke-width="1.4"/></g>
+<g class="hriver"><path class="flow" d="M[REDACTED-PAN] ${HH}" stroke="#eaf8fc" stroke-width="1.2" fill="none" stroke-dasharray="3 16" opacity=".55"/></g>
+<g class="hbridge" transform="translate(318 146) rotate(-8)"><rect x="-15" y="-5" width="30" height="10" rx="1.5" fill="#8a6238" stroke="#4a3018" stroke-width=".8"/><path d="M-10 -5 V5 M-5 -5 V5 M0 -5 V5 M5 -5 V5 M10 -5 V5" stroke="#5e3f20" stroke-width=".7"/><path d="M-15 -5 H15 M-15 5 H15" stroke="#3a2512" stroke-width="1.4"/></g>
 <g fill="none" stroke-linecap="round"><path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 302 147 M180 150 C176 130 182 112 180 92" stroke="#7a5c38" stroke-width="15" opacity=".55"/>
 <path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 302 147 M180 150 C176 130 182 112 180 92" stroke="url(#hdirt)" stroke-width="12"/></g>
 <rect width="${HW}" height="${HH}" fill="url(#hvig)"/>
@@ -1222,10 +1222,10 @@ function hamletScene(full = false) {
   scene.innerHTML = HAM_BG();
   const pic = (name, x, y, w, cls = '') => el('img', { class: 'hpic ' + cls, src: `art/${name}.webp`, alt: '', style: pct(x, y, w) });
   // The far edge: pines, and the old houses that were here before you.
-  for (const [x, y, w] of [[14, 84, 26], [38, 80, 22], [328, 82, 26], [350, 86, 20], [64, 84, 18], [300, 80, 18]]) scene.append(pic(x % 2 ? 'hs-pine2' : 'hs-pine', x, y, w));
+  // The far pines and hills are in Eric's painting (dtr-14) now.
   scene.append(pic('hs-cottage2', 150, 92, 34), pic('hs-cottage1', 180, 88, 40, 'smoky'), pic('hs-cottage3', 212, 94, 34));
   scene.append(el('span', { class: 'puff', style: pct(184, 54, 6) }), el('span', { class: 'puff p2', style: pct(184, 54, 6) }));
-  for (const [x, y, w] of [[20, 140, 30], [338, 128, 26], [24, 228, 30], [340, 230, 30], [118, 104, 20], [250, 104, 22]]) scene.append(pic(x > 200 ? 'hs-tree2' : 'hs-tree', x, y, w));
+  for (const [x, y, w] of [[20, 140, 30], [24, 228, 30], [118, 104, 20]]) scene.append(pic(x > 200 ? 'hs-tree2' : 'hs-tree', x, y, w));
   scene.append(pic('hs-plaza', 180, 172, 74));
   // The lots, from the back of the valley to the front, so nearer ones stand in front.
   const order = Object.keys(BUILDINGS).sort((a, b) => LOTS[a][1] - LOTS[b][1]);
@@ -1270,13 +1270,16 @@ function hamletCard(k) {
       el('span', { class: 'oname', text: b.name }),
       el('span', { class: 'pips big' }, b.levels.map((_, i) => el('i', { class: i < lv ? 'on' : '' }))),
     ])]),
-    el('p', { class: 'oblurb', text: lv ? `Now: ${b.levels[lv - 1].blurb}.` : 'Not built yet.' }),
+    // One text block of a set height (three lines), so the card never changes size from lot to lot.
+    el('p', { class: 'oblurb hfixed' }, [
+      el('span', { text: lv ? `Now: ${b.levels[lv - 1].blurb}. ` : 'Not built yet. ' }),
+      el('span', { text: n ? `${lv ? 'Next' : 'Builds'}: ${n.blurb}.` : 'Fully built.' }),
+    ]),
     ...(n ? [
-      el('p', { class: 'oblurb', text: `${lv ? 'Next' : 'Builds'}: ${n.blurb}.` }),
       el('button', { class: 'btn gold' + (ok ? '' : ' off'), ...(ok ? {} : { disabled: 'true' }), on: () => { if (buy(HAM, k)) { store.set(HAMLET_KEY, HAM); sound.fromEvents([{ type: 'upgrade' }]); showHamlet(); } } }, [
-        el('span', { text: lv ? 'Upgrade' : 'Build' }), el('span', { class: 'ocost', text: ok ? `${n.cost} crowns` : `${n.cost} crowns, need ${n.cost - HAM.chest} more` }),
+        el('span', { text: lv ? 'Upgrade' : 'Build' }), el('span', { class: 'ocost', text: ok ? `${n.cost} crowns` : `${n.cost}, need ${n.cost - HAM.chest} more` }),
       ]),
-    ] : [el('p', { class: 'oblurb', text: 'Fully built.' })]),
+    ] : [el('button', { class: 'btn gold off', disabled: 'true' }, [el('span', { text: 'Fully built' })])]),
   ]);
 }
 // The year's road: the four seasons in a row, each with its boss and the best stars won there.
@@ -1337,7 +1340,7 @@ function showHamlet() {
   sound.music('hamlet');
   const snap = savedRun();
   if (!hamPick || !BUILDINGS[hamPick]) hamPick = Object.keys(BUILDINGS).find((k) => canBuy(HAM, k)) || Object.keys(BUILDINGS).find((k) => nextLevel(HAM, k)) || 'counting';
-  const chip = (img, label, on, badge) => el('button', { class: 'hchip', text: label, on, ...(badge ? { 'data-badge': badge } : {}) }, [el('img', { src: `art/${img}.webp`, alt: '' })]);
+  const chip = (img, label, on, badge) => el('button', { class: 'hchip', text: label, on, ...(badge ? { 'data-badge': badge } : {}) }, [el('img', { src: `art/${img.includes('.') ? img : img + '.webp'}`, alt: '' })]);
   const pts = pointsOf(HAM);
   overlay.replaceChildren(dialog({
     cls: 'hamlet', kicker: 'Between runs', title: 'The hamlet', close: showTitle,
@@ -1353,13 +1356,13 @@ function showHamlet() {
           el('div', { class: 'hchips' }, [
             chip('ic-b-smithy', 'Talents', () => showTalents(showHamlet), pts > 0 ? String(pts) : ''),
             chip('pt-breck', 'Map', () => showMap(showHamlet)),
-            chip(`pt-${HERO}`, 'Hero', () => showHeroes(showHamlet)),
+            chip(`pt-${HERO}`, 'Hero', () => openHeroes(showHamlet)),
             chip('tw-watch3a', 'Tree', () => showTree(showHamlet)),
             chip('pt-ouldeon', 'Tales', () => showTales()),
-            chip('ic-b-bell', 'Music', () => showJukebox(showHamlet)),
+            chip('ui-ic-music.svg', 'Music', () => showJukebox(showHamlet)),
             chip('ic-ledger', 'Ledger', () => showLedger(showHamlet)),
             chip('ic-f-chest', `Deeds ${Object.keys(HAM.deeds || {}).length}/${DEEDS.length}`, showDeeds),
-            chip('ic-b-watchfire', 'Settings', () => showSettings(showHamlet)),
+            chip('ui-ic-gear.svg', 'Settings', () => showSettings(showHamlet)),
             ...(installPrompt && !standalone() ? [chip('hs-cottage1', 'Install', async () => {
               const p = installPrompt; installPrompt = null;
               try { await p.prompt(); } catch { /* the browser said no */ }
@@ -1602,8 +1605,9 @@ function scene(id, then, force = false) {
   if (midAt >= 0 && HERO_MID[hk] && HERO_MID[hk][midAt]) lines.push([hk, HERO_MID[hk][midAt], midKey(midAt, hk)]);
   let i = 0, shown = 0, timer = 0;
   const box = el('div', { class: 'sbox' });
-  const finish = () => { clearInterval(timer); sound.stopVoice(); sound.setDuck(null); document.removeEventListener('keydown', onKey); overlay.classList.remove('scenescreen'); then(); };
+  const finish = () => { clearInterval(timer); sound.stopVoice(); sound.setDuck(null); document.removeEventListener('keydown', onKey); overlay.classList.remove('scenescreen', 'sfade'); then(); };
   const draw = () => {
+    started = true;
     const [who, text, vk] = lines[i], sp = SPEAKERS[who];
     clearInterval(timer);
     shown = 0;
@@ -1619,7 +1623,9 @@ function scene(id, then, force = false) {
     if (reduce || typeof setInterval !== 'function') { words.textContent = text; shown = text.length; return; }
     timer = setInterval(() => { shown = Math.min(text.length, shown + 2); words.textContent = text.slice(0, shown); if (shown >= text.length) clearInterval(timer); }, 28);
   };
+  let started = false;
   const next = () => {
+    if (!started) { draw(); return; }
     const text = lines[i][1];
     if (shown < text.length) { clearInterval(timer); shown = text.length; box.querySelector && (box.querySelector('.sline').textContent = text); return; }
     if (i >= lines.length - 1) { finish(); return; }
@@ -1635,9 +1641,15 @@ function scene(id, then, force = false) {
     el('button', { class: 'sskip', text: 'Skip', on: finish }),
     el('button', { class: 'stap', 'aria-label': 'Next line', on: next }, [box]),
   );
-  if (overlay.classList && overlay.classList.add) { overlay.classList.remove('titlescreen'); overlay.classList.add('scenescreen'); }
+  // From the field, the scene comes in slowly: the field dims, the painting fades up, the title
+  // settles, and only then does the first line begin (Eric: the cut from a won wave was abrupt).
+  const fromField = overlay.hidden;
+  if (overlay.classList && overlay.classList.add) { overlay.classList.remove('titlescreen', 'sfade'); overlay.classList.add('scenescreen'); if (fromField) overlay.classList.add('sfade'); }
   overlay.hidden = false;
-  draw();
+  if (fromField && typeof setTimeout === 'function') {
+    box.replaceChildren();
+    setTimeout(() => { if (!started && overlay.classList.contains && overlay.classList.contains('scenescreen')) draw(); }, 1500);
+  } else draw();
 }
 // The hamlet's list of tales: every scene seen so far, to play again.
 function showTales(back = showHamlet) {
@@ -1682,7 +1694,7 @@ function showJukebox(back = showHamlet) {
     cls: 'jukepanel', kicker: 'By the hearth', title: 'The music', close: leave,
     body: [
       el('div', { class: 'jnow' + (pick ? ' on' : '') }, [
-        el('span', { class: 'jdisc' }, [el('img', { src: `art/${pick ? pick[3] : 'ic-b-bell'}.webp`, alt: '' })]),
+        el('span', { class: 'jdisc' }, [el('img', { src: pick ? `art/${pick[3]}.webp` : 'art/ui-ic-music.svg', alt: '' })]),
         el('div', { class: 'jtext' }, [
           el('p', { class: 'kick', text: pick ? 'Now playing' : 'The jukebox' }),
           el('p', { class: 'otitle', text: pick ? pick[1] : 'Pick a song' }),
@@ -1694,7 +1706,7 @@ function showJukebox(back = showHamlet) {
         sound.music(jukeOn || 'title', { fromStart: true });
         showJukebox(back);
       } }, [
-        el('img', { class: 'jpic', src: `art/${img}.webp`, alt: '' }),
+        el('img', { class: 'jpic', src: `art/${img.includes('.') ? img : img + '.webp'}`, alt: '' }),
         el('span', { class: 'jname' }, [el('b', { text: name }), el('span', { text: where })]),
         el('span', { class: 'jplay', 'aria-hidden': 'true', text: jukeOn === k ? '❚❚' : '▶' }),
       ]))),
@@ -1889,9 +1901,14 @@ function showHeroes(back, then = null) {
   if (S.phase !== 'wave') sound.music(lookOpen ? heroTheme(look) : 'title');
 }
 // A new year always opens on the hero screen with nobody picked.
-function beginYear(back) {
-  heroPeek = null; heroHeard = null;
-  showHeroes(back, restart);
+// The last hero you chose is shown and speaks, but nobody is committed until you say so.
+function beginYear(back) { openHeroes(back, restart); }
+// Opening the hero screen from elsewhere: the last-chosen hero is shown and says their line
+// (Eric, 20 Dec), even at a new year, where they still have to be chosen again.
+function openHeroes(back, then = null) {
+  heroPeek = heroChosen() && heroOpen(HERO) ? HERO : null; heroHeard = null;
+  showHeroes(back, then);
+  if (heroPeek) heroSpeak(heroPeek);
 }
 
 // ---------- the growth tree ----------
@@ -1919,7 +1936,7 @@ function showTree(back) {
   const mnode = (kind, step) => {
     const st = stepOf(kind, step), on = treePick.kind === kind && treePick.step === step;
     return el('button', { class: 'tmast' + (on ? ' on' : ''), 'aria-label': `${st.name}, ${st.cost} crowns`, 'aria-pressed': String(on), on: () => { treePick = { kind, step }; showTree(back); } }, [
-      el('span', { class: 'tstar', text: '✦' }),
+      el('img', { class: 'tstar', src: 'art/ui-pennant.webp', alt: 'Mastery' }),
       el('span', { class: 'tcost' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })]),
     ]);
   };
@@ -1953,7 +1970,7 @@ function showTree(back) {
       el('div', { class: 'tmain' }, [
         el('div', { class: 'tree' }, kinds.map(col)),
         el('div', { class: 'tcard' }, [
-          el('div', { class: 'tchead' }, [icon(st.art), el('div', {}, [el('p', { class: 'kick', text: `${TOWERS[treePick.kind].name} · ${st.label}` }), el('p', { class: 'otitle', text: st.name })]), el('span', { class: 'price' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })])]),
+          el('div', { class: 'tchead' }, [icon(st.art), el('div', {}, [el('p', { class: 'kick', text: st.label }), el('p', { class: 'otitle', text: st.name })]), el('span', { class: 'price' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })])]),
           el('p', { class: 'oblurb', text: `${st.blurb}.${treePick.step === 0 ? ' ' + how : st.mastery ? ' Mastery opens from Ironmonth on, on top of either master.' : treePick.step > 1 ? ` Masters open ${MASTER_FROM ? 'from Goldturn on' : 'any time'}, and the choice is for good.` : ''}` }),
           statBars(treePick.kind, before, stats(st.t, null)),
           // The chosen tower's whole path, to step through without hunting in the trees.
@@ -2070,13 +2087,13 @@ function showTitle() {
   const stars = HAM.stars || [0, 0, 0, 0];
   const chosen = heroChosen();
   const medal = (cls, img, kick, name, sub, on, label) => el('button', { class: 'tmedal ' + cls, 'aria-label': label, on }, [
-    el('span', { class: 'tmring' }, img ? [el('img', { src: `art/${img}.webp`, alt: '' })] : [el('span', { class: 'tmq', text: '?' })]),
+    el('span', { class: 'tmring' }, img ? [el('img', { src: `art/${img.includes('.') ? img : img + '.webp'}`, alt: '' })] : [el('span', { class: 'tmq', text: '?' })]),
     el('span', { class: 'tmkick', text: kick }),
     el('span', { class: 'tmname', text: name }),
     el('span', { class: 'tmsub', text: sub }),
   ]);
   const round = (img, label, on, badge) => el('button', { class: 'tround', 'aria-label': label, on, ...(badge ? { 'data-badge': badge } : {}) }, [
-    el('span', { class: 'trpic' }, [el('img', { src: `art/${img}.webp`, alt: '' })]),
+    el('span', { class: 'trpic' }, [el('img', { src: `art/${img.includes('.') ? img : img + '.webp'}`, alt: '' })]),
     el('span', { class: 'trname', text: label }),
   ]);
   const begin = () => {
@@ -2094,7 +2111,7 @@ function showTitle() {
     ]),
     el('div', { class: 'tstart' }, [
       el('div', { class: 'tchoices' }, [
-        medal('hero' + (chosen ? '' : ' empty'), chosen ? `pt-${HERO}` : '', 'Your hero', chosen ? heroFirst(HERO) : 'Choose a hero', chosen ? 'Tap to change' : 'Tap to meet them', () => showHeroes(showTitle), chosen ? `Your hero: ${HEROES[HERO].name}. Tap to change.` : 'Choose your hero'),
+        medal('hero' + (chosen ? '' : ' empty'), chosen ? `pt-${HERO}` : '', 'Your hero', chosen ? heroFirst(HERO) : 'Choose a hero', chosen ? 'Tap to change' : 'Tap to meet them', () => openHeroes(showTitle), chosen ? `Your hero: ${HEROES[HERO].name}. Tap to change.` : 'Choose your hero'),
         el('div', { class: 'tcenter' }, [
           el('button', { class: 'primary go tbegin', on: begin }, [
             el('span', { class: 'tbmain', text: snap ? 'Carry on' : 'Begin' }),
@@ -2109,8 +2126,8 @@ function showTitle() {
       ...(MODE === 'season' ? [round('hs-cottage2', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
       round('tw-watch3a', 'Towers', () => showTree(showTitle)),
       round('pt-ouldeon', 'Tales', () => showTales(showTitle)),
-      round('ic-b-bell', 'Music', () => showJukebox(showTitle)),
-      round('ic-b-smithy', 'Settings', () => showSettings(showTitle)),
+      round('ui-ic-music.svg', 'Music', () => showJukebox(showTitle)),
+      round('ui-ic-gear.svg', 'Settings', () => showSettings(showTitle)),
     ]),
     ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 2), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
     el('p', { class: 'version', text: `Alpha v${VERSION}` }),
@@ -2211,7 +2228,15 @@ function drawBackground() {
   const X0 = v.x0 - 20, Y0 = v.y0 - 20, X1 = v.x1 + 20, Y1 = v.y1 + 20;
   const tile = (name, size, target = g) => {
     if (!ready(name)) return false;
-    for (let y = Math.floor(Y0 / size) * size; y < Y1; y += size) for (let x = Math.floor(X0 / size) * size; x < X1; x += size) target.drawImage(ART[name], x, y, size, size);
+    // One pattern fill, not a grid of separate pictures: separate pictures leave a hairline seam
+    // where their soft edges meet (Eric saw thin grid lines between towers, 20 Dec).
+    const img = ART[name], pat = target.createPattern(img, 'repeat');
+    if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') {
+      pat.setTransform(new DOMMatrix().scale(size / img.naturalWidth));
+      target.save(); target.fillStyle = pat; target.fillRect(X0, Y0, X1 - X0, Y1 - Y0); target.restore();
+      return true;
+    }
+    for (let y = Math.floor(Y0 / size) * size; y < Y1; y += size) for (let x = Math.floor(X0 / size) * size; x < X1; x += size) target.drawImage(img, x, y, size + 0.6, size + 0.6);
     return true;
   };
   const fill = (style, target = g) => { target.fillStyle = style; target.fillRect(X0, Y0, X1 - X0, Y1 - Y0); };
@@ -2844,7 +2869,7 @@ function barkFrom(events) {
       // No theme for a cameo: Eric found it broke into the wave music (20 Dec). Hero themes play on
       // the hero screen, in their own scenes, and on the season's end card instead.
       const key = cameoKey(e.kind, i);
-      if (voiceOn && VOICED.has(key) && !sound.speaking()) sound.voice(`voice/${key}.mp3`);
+      if (voiceOn && VOICED.has(key)) { sound.stopVoice(); sound.voice(`voice/${key}.mp3`); } // a cameo's line always plays: it cuts off a passing remark rather than being skipped
       // The hero you chose answers, a beat later.
       const h0 = S.hero, R = h0 && CAMEO_REPLIES[h0.kind];
       if (R && !h0.down) {
@@ -3742,7 +3767,7 @@ function plaque() {
   let x, y, w, h;
   const slots = groups.length + (more ? 1 : 0);
   if (!vert) {
-    w = 90 + slots * 60; h = 46;
+    w = 122 + slots * 60; h = 46;
     x = nx < gx ? gx - 22 * scale - w : gx + 22 * scale; y = gy - h / 2;
   } else {
     w = 56; h = 62 + slots * 50;
@@ -3793,7 +3818,7 @@ function paintPlaque(p) {
   if (!p.vert) {
     const [l1, l2] = early ? ['Call early', p.label.slice(11)] : ['Next wave', 'Send'];
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#e8c77a'; ctx.font = 'bold 10px Nunito, sans-serif'; ctx.fillText(l1.toUpperCase(), p.x + 43, p.y + 17);
+    ctx.fillStyle = '#e8c77a'; ctx.font = 'bold 9.5px Nunito, sans-serif'; ctx.fillText(l1.toUpperCase(), p.x + 43, p.y + 17, 62);
     ctx.fillStyle = '#fbf1da'; ctx.font = '16px Lilita, Nunito, sans-serif'; ctx.fillText(l2, p.x + 43, p.y + 33);
   } else {
     ctx.textAlign = 'center';
@@ -3803,9 +3828,9 @@ function paintPlaque(p) {
   ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   // a thin gold rule between the seal and the foes
   ctx.strokeStyle = 'rgba(224,176,74,0.35)'; ctx.lineWidth = 1; ctx.beginPath();
-  if (p.vert) { ctx.moveTo(p.x + 10, p.y + 56); ctx.lineTo(p.x + p.w - 10, p.y + 56); } else { ctx.moveTo(p.x + 88, p.y + 9); ctx.lineTo(p.x + 88, p.y + p.h - 9); }
+  if (p.vert) { ctx.moveTo(p.x + 10, p.y + 56); ctx.lineTo(p.x + p.w - 10, p.y + 56); } else { ctx.moveTo(p.x + 110, p.y + 9); ctx.lineTo(p.x + 110, p.y + p.h - 9); }
   ctx.stroke();
-  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 84 + 21 + i * 60, cy: p.vert ? p.y + 58 + 16 + i * 50 : p.y + p.h / 2 });
+  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 132 + i * 60, cy: p.vert ? p.y + 58 + 16 + i * 50 : p.y + p.h / 2 });
   if (p.more) {
     const { cx, cy } = slot(p.groups.length);
     ctx.fillStyle = 'rgba(239,228,204,0.75)'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.textAlign = 'center';

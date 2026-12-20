@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.44.0';
+export const VERSION = '0.45.0';
 export const W = 360;
 export const H = 640;
 
@@ -203,7 +203,7 @@ Object.assign(HEROES, {
   },
 });
 // Erwin's skill icon is set on the skill itself (Eric's sheet 6).
-HEROES.gideon.skill.icon = 'ic-sp-watch';
+HEROES.gideon.skill.icon = 'ic-sp-watch-r';
 export const HERO_ORDER = ['erwin', 'gideon', 'simonus', 'pike', 'fox', 'eryss'];
 export const heroLevel = (h) => Math.min(HEROES[h.kind].levels, 1 + Math.floor((h.kills || 0) / HEROES[h.kind].killsPer));
 export function heroStats(h, S) {
