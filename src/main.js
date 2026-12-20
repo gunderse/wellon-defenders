@@ -658,12 +658,12 @@ function renderPop() {
     if (master) {
       const cheapest = Math.min(...ups.map((u) => u.cost));
       ring.append(ringButton('opt master-open' + (S.crowns >= cheapest ? ' ready' : ''), -90, [
-        el('span', { class: 'rsplit' }, [el('img', { src: `art/tw-${t.kind}3a.webp`, alt: '' }), el('img', { src: `art/tw-${t.kind}3b.webp`, alt: '' })]), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
+        el('img', { class: 'rmd', src: 'art/ui-md-paths.webp', alt: '' }), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
       ], () => showMasterCard(t), 'Choose a master path'));
     } else if (ups.length) {
       const up = ups[0], ok = canUpgrade(S, t, 0);
       ring.append(ringButton('opt up' + (ok ? ' ready' : ' off'), -90, [
-        up.mastery ? el('span', { class: 'rmastery' }, [el('img', { class: 'oicon', src: `art/tw-${t.kind}3${t.path ? 'b' : 'a'}.webp`, alt: '' }), el('img', { class: 'rbadge', src: 'art/ic-crown.webp', alt: '' })]) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
+        up.mastery ? el('img', { class: 'rmd', src: 'art/ui-md-mastery.webp', alt: '' }) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
       ], () => { if (upgrade(S, t, 0)) renderPop(); }, `${up.mastery ? up.name : 'Upgrade to ' + up.name}, ${up.cost} crowns`));
     }
     // Right: what it aims at. Each tap moves to the next aim.
@@ -677,7 +677,7 @@ function renderPop() {
     if (hasAbility(t)) {
       const ab = ABILITIES[t.kind], ready = abilityReady(S, t), left = Math.ceil(abilityLeft(S, t));
       ring.append(ringButton('opt ability' + (ready ? ' ready' : ' off'), 180, [
-        el('img', { class: 'rpower', src: 'art/ui-ic-power.svg', alt: '' }), el('span', { class: 'oname', text: ab.name }),
+        el('img', { class: 'rmd rpower', src: 'art/ui-md-power.webp', alt: '' }), el('span', { class: 'oname', text: ab.name }),
         el('span', { class: 'ocost', text: ready ? 'Ready' : S.phase !== 'wave' ? 'In a wave' : `${left}s` }),
       ], () => { if (useAbility(S, t)) { abilityShown = null; renderPop(); } }, `${ab.name}: ${ab.blurb}. ${ready ? 'Ready' : S.phase !== 'wave' ? 'Used during a wave' : left + ' seconds to wait'}`));
     }
@@ -696,7 +696,7 @@ function renderPop() {
       el('p', { class: 'oblurb', text: (t.level > 2 ? masterOf(t).blurb : TOWERS[t.kind].blurb) + '.' }),
       nextUp ? statBars(t.kind, stats(t, S), nextUp) : statBars(t.kind, null, stats(t, S)),
       ...(hasAbility(t) ? [el('p', { class: 'oability' }, [el('b', { text: ABILITIES[t.kind].name + ': ' }), el('span', { text: ABILITIES[t.kind].blurb + '.' })])] : t.level === 2 && ABILITIES[t.kind] ? [el('p', { class: 'oability later', text: `At master level it learns ${ABILITIES[t.kind].name}.` })] : []),
-      ...(!master && ups.length && ups[0].mastery ? [el('p', { class: 'oability' }, [el('b', { text: 'Mastery, the last upgrade (the crowned button): ' }), el('span', { text: MASTERY.blurb + '.' })])] : []),
+      ...(!master && ups.length && ups[0].mastery ? [el('p', { class: 'oability' }, [el('b', { text: 'Mastery, the last upgrade (the crown and laurel button): ' }), el('span', { text: MASTERY.blurb + '.' })])] : []),
       ...(!PASSIVE[t.kind] ? [el('p', { class: 'tally', text: `This year: turned back ${t.kills || 0}, ${Math.round(t.dealt || 0)} harm done` })] : []),
       ...(armed ? [el('p', { class: 'ohint short', text: `Tap ✕ again to demolish it for ${pullDownRefund(t, S)} crowns.` })]
         : !ups.length && t.level === 2 && TOWERS[t.kind].masters ? [el('p', { class: 'ohint', text: 'A master path opens for it from Goldturn on.' })]
@@ -1354,15 +1354,15 @@ function showHamlet() {
           ]),
           hamletCard(hamPick),
           el('div', { class: 'hchips' }, [
-            chip('ic-b-smithy', 'Talents', () => showTalents(showHamlet), pts > 0 ? String(pts) : ''),
-            chip('pt-breck', 'Map', () => showMap(showHamlet)),
+            chip('ui-md-talents', 'Talents', () => showTalents(showHamlet), pts > 0 ? String(pts) : ''),
+            chip('ui-md-map', 'Map', () => showMap(showHamlet)),
             chip(`pt-${HERO}`, 'Hero', () => openHeroes(showHamlet)),
-            chip('tw-watch3a', 'Tree', () => showTree(showHamlet)),
-            chip('pt-ouldeon', 'Tales', () => showTales()),
-            chip('ui-ic-music.svg', 'Music', () => showJukebox(showHamlet)),
-            chip('ic-ledger', 'Ledger', () => showLedger(showHamlet)),
-            chip('ic-f-chest', `Deeds ${Object.keys(HAM.deeds || {}).length}/${DEEDS.length}`, showDeeds),
-            chip('ui-ic-gear.svg', 'Settings', () => showSettings(showHamlet)),
+            chip('ui-md-towers', 'Tree', () => showTree(showHamlet)),
+            chip('ui-md-tales', 'Tales', () => showTales()),
+            chip('ui-md-music', 'Music', () => showJukebox(showHamlet)),
+            chip('ui-md-ledger', 'Ledger', () => showLedger(showHamlet)),
+            chip('ui-md-deeds', `Deeds ${Object.keys(HAM.deeds || {}).length}/${DEEDS.length}`, showDeeds),
+            chip('ui-md-gear', 'Settings', () => showSettings(showHamlet)),
             ...(installPrompt && !standalone() ? [chip('hs-cottage1', 'Install', async () => {
               const p = installPrompt; installPrompt = null;
               try { await p.prompt(); } catch { /* the browser said no */ }
@@ -1694,7 +1694,7 @@ function showJukebox(back = showHamlet) {
     cls: 'jukepanel', kicker: 'By the hearth', title: 'The music', close: leave,
     body: [
       el('div', { class: 'jnow' + (pick ? ' on' : '') }, [
-        el('span', { class: 'jdisc' }, [el('img', { src: pick ? `art/${pick[3]}.webp` : 'art/ui-ic-music.svg', alt: '' })]),
+        el('span', { class: 'jdisc' }, [el('img', { src: pick ? `art/${pick[3]}.webp` : 'art/ui-md-music.webp', alt: '' })]),
         el('div', { class: 'jtext' }, [
           el('p', { class: 'kick', text: pick ? 'Now playing' : 'The jukebox' }),
           el('p', { class: 'otitle', text: pick ? pick[1] : 'Pick a song' }),
@@ -1936,7 +1936,7 @@ function showTree(back) {
   const mnode = (kind, step) => {
     const st = stepOf(kind, step), on = treePick.kind === kind && treePick.step === step;
     return el('button', { class: 'tmast' + (on ? ' on' : ''), 'aria-label': `${st.name}, ${st.cost} crowns`, 'aria-pressed': String(on), on: () => { treePick = { kind, step }; showTree(back); } }, [
-      el('img', { class: 'tstar', src: 'art/ui-pennant.webp', alt: 'Mastery' }),
+      el('img', { class: 'tstar', src: 'art/ui-md-mastery.webp', alt: 'Mastery' }),
       el('span', { class: 'tcost' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })]),
     ]);
   };
@@ -2123,11 +2123,11 @@ function showTitle() {
       ]),
     ]),
     el('div', { class: 'trow' }, [
-      ...(MODE === 'season' ? [round('hs-cottage2', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
-      round('tw-watch3a', 'Towers', () => showTree(showTitle)),
-      round('pt-ouldeon', 'Tales', () => showTales(showTitle)),
-      round('ui-ic-music.svg', 'Music', () => showJukebox(showTitle)),
-      round('ui-ic-gear.svg', 'Settings', () => showSettings(showTitle)),
+      ...(MODE === 'season' ? [round('ui-md-hamlet', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
+      round('ui-md-towers', 'Towers', () => showTree(showTitle)),
+      round('ui-md-tales', 'Tales', () => showTales(showTitle)),
+      round('ui-md-music', 'Music', () => showJukebox(showTitle)),
+      round('ui-md-gear', 'Settings', () => showSettings(showTitle)),
     ]),
     ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 2), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
     el('p', { class: 'version', text: `Alpha v${VERSION}` }),

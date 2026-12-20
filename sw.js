@@ -1,5 +1,5 @@
 // Keeps the game playable offline. Bump CACHE when shipping new files.
-const CACHE = 'defend-the-realm-v0.45.0';
+const CACHE = 'defend-the-realm-v0.46.0';
 const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
   './art/dtr-gate.webp',
   './art/fg-erwin.webp',
@@ -125,6 +125,23 @@ const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game
   './art/ui-ic-gear.svg',
   './art/ui-ic-power.svg',
   './art/hs-valley.webp',
+  './art/ui-md-music.webp',
+  './art/ui-md-gear.webp',
+  './art/ui-md-tales.webp',
+  './art/ui-md-hamlet.webp',
+  './art/ui-md-towers.webp',
+  './art/ui-md-talents.webp',
+  './art/ui-md-hero.webp',
+  './art/ui-md-map.webp',
+  './art/ui-md-ledger.webp',
+  './art/ui-md-deeds.webp',
+  './art/ui-md-power.webp',
+  './art/ui-md-mastery.webp',
+  './art/ui-md-paths.webp',
+  './art/ui-md-pause.webp',
+  './art/ui-md-speed.webp',
+  './art/ui-md-sound.webp',
+
   './art/pt-auger.webp',
   './art/pt-breck.webp',
   './art/pt-deserter.webp',
