@@ -1,5 +1,5 @@
 // Keeps the game playable offline. Bump CACHE when shipping new files.
-const CACHE = 'defend-the-realm-v0.46.0';
+const CACHE = 'defend-the-realm-v0.47.0';
 const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
   './art/dtr-gate.webp',
   './art/fg-erwin.webp',
@@ -180,7 +180,9 @@ const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // Each file is fetched fresh from the server, never from the browser's own short-term cache, so a
+// new build can't be stored next to an older file (Eric's phone ran an old main.js with a new page).
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -195,12 +197,13 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    fetch(e.request)
+    // Ask the server each time (it answers "not changed" cheaply), never the browser's stale copy.
+    fetch(e.request.mode === 'navigate' ? new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }) : new Request(e.request, { cache: 'no-cache' }))
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;
       })
-      .catch(() => caches.match(e.request)),
+      .catch(() => caches.match(e.request, { ignoreSearch: true })),
   );
 });

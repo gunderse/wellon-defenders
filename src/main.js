@@ -350,7 +350,11 @@ function boardRect() {
   return { left: Math.min(x0, x1), top: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
 }
 function resize() {
-  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  // Pixels per CSS pixel as the screen really shows them: the device's ratio times any page zoom
+  // (on a phone a pinch or double tap zooms the page, and a canvas drawn at the plain ratio is
+  // then stretched and soft, while text and buttons are redrawn sharp). Capped for memory.
+  const vvz = window.visualViewport && window.visualViewport.scale > 1 ? window.visualViewport.scale : 1;
+  dpr = Math.min((window.devicePixelRatio || 1) * vvz, 4);
   vw = window.innerWidth;
   vh = window.innerHeight;
   // The field always fills the whole screen; the bars float over its edges. On a landscape
@@ -397,6 +401,7 @@ function resize() {
   canvas.style.height = vh + 'px';
 }
 window.addEventListener('resize', resize);
+if (window.visualViewport && window.visualViewport.addEventListener) window.visualViewport.addEventListener('resize', () => { const z = window.visualViewport.scale || 1; if (Math.abs(z - (window.__lastVvz || 1)) > 0.01) { window.__lastVvz = z; resize(); } });
 resize();
 
 function toWorld(clientX, clientY) {
@@ -1492,6 +1497,8 @@ function showSettings(back) {
         ]),
         group('Playtest', [
           sw('Unlock everything', 'Every hero, tower, map place and tale, for testing. Your saved progress stays as it is.', PLAYTEST, () => { PLAYTEST = !PLAYTEST; store.set(PLAYTEST_KEY, PLAYTEST); if (!S.towers.length && !S.wave && !S.season) S.unlocked = { ...S.unlocked, ...unlockAll() }; }),
+          // A screen check for playtesting sharpness: what the field is drawn at against what shows.
+          el('p', { class: 'ssub note', text: `Screen: ${window.devicePixelRatio || 1}x pixels, zoom ${((window.visualViewport && window.visualViewport.scale) || 1).toFixed(2)}, field drawn at ${canvas.width}×${canvas.height} for ${vw}×${vh} on screen (${(canvas.width / Math.max(1, vw)).toFixed(2)}x). Build v${VERSION}.` }),
           el('button', { class: 'srow', on: () => copyLog(back) }, [
             el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Copy playtest log' }), el('span', { class: 'ssub', text: 'Every wave of your recent runs, to paste to Claude' })]),
             el('span', { class: 'chev', text: logCopied ? 'Copied' : '›' }),
@@ -3767,7 +3774,7 @@ function plaque() {
   let x, y, w, h;
   const slots = groups.length + (more ? 1 : 0);
   if (!vert) {
-    w = 122 + slots * 60; h = 46;
+    w = 122 + slots * 60 + (groups.some((g) => ENEMIES[g.type].boss) ? 14 : 0); h = 46;
     x = nx < gx ? gx - 22 * scale - w : gx + 22 * scale; y = gy - h / 2;
   } else {
     w = 56; h = 62 + slots * 50;
@@ -3830,7 +3837,8 @@ function paintPlaque(p) {
   ctx.strokeStyle = 'rgba(224,176,74,0.35)'; ctx.lineWidth = 1; ctx.beginPath();
   if (p.vert) { ctx.moveTo(p.x + 10, p.y + 56); ctx.lineTo(p.x + p.w - 10, p.y + 56); } else { ctx.moveTo(p.x + 110, p.y + 9); ctx.lineTo(p.x + 110, p.y + p.h - 9); }
   ctx.stroke();
-  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 132 + i * 60, cy: p.vert ? p.y + 58 + 16 + i * 50 : p.y + p.h / 2 });
+  const bossAt = p.groups.findIndex((g) => ENEMIES[g.type].boss);
+  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 132 + i * 60 + (bossAt >= 0 && i > bossAt ? 14 : 0), cy: p.vert ? p.y + 58 + 16 + i * 50 : p.y + p.h / 2 });
   if (p.more) {
     const { cx, cy } = slot(p.groups.length);
     ctx.fillStyle = 'rgba(239,228,204,0.75)'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.textAlign = 'center';
@@ -3852,7 +3860,8 @@ function paintPlaque(p) {
     ctx.restore();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#f4ead6'; ctx.font = 'bold 12px Nunito, sans-serif';
-    const t = boss ? '!' : '\u00D7' + g.n;
+    const t = boss ? 'Boss' : '\u00D7' + g.n; // a boss is named as one, not marked with a lone "!"
+    if (boss) ctx.fillStyle = '#f0a080';
     if (p.vert) { ctx.textAlign = 'center'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.fillText(t, cx, cy + 27); }
     else { ctx.textAlign = 'left'; ctx.fillText(t, cx + 17, cy + 4); }
   });

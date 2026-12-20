@@ -1724,3 +1724,9 @@ html, body, canvas, button, #ctl, #spells, #pop, #overlay { touch-action: manipu
 #pop .ring .rbtn.ability.off .rmd { filter: grayscale(1); opacity: .55; }
 #pop .ring .rbtn:has(.rmd) { background: none !important; border: 0 !important; }
 .treepanel .tmast .tstar { width: 16px; height: 16px; border-radius: 50%; }
+/* v0.47: slower and faster are small round buttons in the same painted wood as the others,
+   either side of the speed, instead of plain dark circles. */
+#ctl .spdgrp { background: none; box-shadow: none; padding: 0; gap: 3px; }
+#ctl .spdgrp #slower, #ctl .spdgrp #faster { width: 32px !important; height: 32px !important; border-radius: 50%; background: url(art/ui-btn.webp) center / 100% 100% no-repeat !important; box-shadow: 0 2px 4px rgba(0,0,0,.45) !important; color: #f3d892; font: 400 20px/1 Lilita, Nunito, sans-serif; text-shadow: 0 1px 1px #000; }
+#ctl .spdgrp #slower:disabled, #ctl .spdgrp #faster:disabled { opacity: .45; filter: grayscale(.6); }
+#ctl .spdgrp #speed { width: 46px; height: 46px; }
