@@ -2017,7 +2017,7 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
   'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
   'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
-  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'gd-spring', 'gd-summer', 'gd-autumn', 'gd-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
   if (typeof Image === 'undefined') break;
   const img = new Image();
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
@@ -2029,7 +2029,8 @@ function sprite(n, x, y, w, flip = false) {
   if (!ready(n)) return false;
   const img = ART[n];
   const h = w * img.naturalHeight / img.naturalWidth;
-  if (flip) { ctx.save(); ctx.translate(x, 0); ctx.scale(-1, 1); ctx.drawImage(img, -w / 2, y - h, w, h); ctx.restore(); }
+  const fx = typeof flip === 'number' ? flip : flip ? -1 : 1;
+  if (fx !== 1) { ctx.save(); ctx.translate(x, 0); ctx.scale(fx, 1); ctx.drawImage(img, -w / 2, y - h, w, h); ctx.restore(); }
   else ctx.drawImage(img, x - w / 2, y - h, w, h); // x is the centre, y the feet
   return true;
 }
@@ -2143,6 +2144,8 @@ function drawBackground() {
 // ruts, a lighter crown, and small stones and grass tufts along its sides.
 // A seamless tile of packed earth: soft blotches, fine grit and small pebbles, in the browns of
 // Boneyard Harvest's road picture. Made once (512 px), then laid one tile pixel to one screen pixel.
+// The painted road ground by season (sheet 12): its grooves lean about 27 degrees up from level.
+const GROUND = ['gd-spring', 'gd-summer', 'gd-autumn', 'gd-winter'], GROOVE = 27, GROUND_W = 66;
 let dirtTex = null, dirtUrl = '';
 // The same dirt as a small picture, for the hamlet's paths.
 function dirtURL() {
@@ -2220,12 +2223,39 @@ function drawRoad(g) {
   stroke(32, 'rgba(120,96,62,0.16)');
   stroke(27.5, 'rgba(104,82,52,0.30)');
   stroke(24, 'rgba(48,34,20,0.28)');
-  stroke(22.5, dirt);
-  stroke(22.5, 'rgba(60,42,24,0.10)');
-  // Two faint wheel ruts, and a lighter crown down the middle where feet go.
-  stroke(13, 'rgba(52,36,20,0.14)');
-  stroke(10.5, dirt);
-  stroke(6, 'rgba(255,236,205,0.07)');
+  // Eric's painted ground for the season (sheet 12), its cart grooves turned to run along each straight
+  // stretch of road; the corners take the grain of the stretch before them.
+  const ground = GROUND[Math.min(3, S.season || 0)];
+  const tile = ready(ground) && g.createPattern && typeof DOMMatrix !== 'undefined' ? ART[ground] : null;
+  if (tile) {
+    const groundAt = (deg) => { const pat = g.createPattern(tile, 'repeat'); pat.setTransform(new DOMMatrix().rotate(deg + GROOVE).scale(GROUND_W / tile.naturalWidth)); return pat; };
+    const runs = [];
+    for (let i = 1; i < pts.length; i++) {
+      const deg = Math.round((Math.atan2(pts[i][1] - pts[i - 1][1], pts[i][0] - pts[i - 1][0]) * 180) / Math.PI);
+      const last = runs[runs.length - 1];
+      if (last && last.deg === deg) last.to = i; else runs.push({ from: i - 1, to: i, deg });
+    }
+    stroke(22.5, groundAt(runs.length ? runs[0].deg : 0));
+    g.save(); g.lineCap = 'butt';
+    for (const r of runs) {
+      const [ax, ay] = pts[r.from], [bx, by] = pts[r.to], len = Math.hypot(bx - ax, by - ay);
+      if (len < 1) continue;
+      const cut = (k) => (k === 0 || k === pts.length - 1 ? 0 : 13) / len; // stop where the corner's curve begins
+      const t0 = cut(r.from), t1 = 1 - cut(r.to);
+      if (t1 <= t0) continue;
+      g.beginPath(); g.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0); g.lineTo(ax + (bx - ax) * t1, ay + (by - ay) * t1);
+      g.lineWidth = 22.5; g.strokeStyle = groundAt(r.deg); g.stroke();
+    }
+    g.restore();
+    stroke(22.5, 'rgba(60,42,24,0.06)');
+  } else {
+    stroke(22.5, dirt);
+    stroke(22.5, 'rgba(60,42,24,0.10)');
+    // Two faint wheel ruts, and a lighter crown down the middle where feet go.
+    stroke(13, 'rgba(52,36,20,0.14)');
+    stroke(10.5, dirt);
+    stroke(6, 'rgba(255,236,205,0.07)');
+  }
   // Stones and tufts, placed the same way every time from the road's own squares.
   for (let i = 1; i < pts.length; i++) {
     const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
@@ -2237,19 +2267,28 @@ function drawRoad(g) {
       if (h % 3) continue;
       const side = h & 16 ? 1 : -1;
       const along = s / len, x = ax + (bx - ax) * along, y = ay + (by - ay) * along;
+      // Eric's painted tufts (sheet 11) at the road's edge, so the edge isn't a ruled line, and now and
+      // then a few pebbles; both stand upright whichever way the board lies. Drawn in code only until
+      // the pictures load.
+      const tuftArt = S.season === 0 ? 'fx-tuft' : S.season < 3 ? 'fx-tuft-dry' : null;
       if ((h >>> 2) % 4) {
-        // a tuft of grass leaning over the edge, so the edge isn't a ruled line
-        const off = side * (10 + (h % 4)), tx = x + nx * off, ty = y + ny * off;
-        g.strokeStyle = S.season === 3 ? 'rgba(200,210,220,0.8)' : S.season ? 'rgba(150,130,70,0.85)' : 'rgba(96,120,58,0.9)';
+        if (h % 2) continue; // half as many as the old drawn ones: each painted tuft is fuller
+        const off = side * (11 + (h % 3)), tx = x + nx * off, ty = y + ny * off, w = 6 + ((h >>> 5) % 3);
+        if (tuftArt && ready(tuftArt)) { const im = ART[tuftArt], hh = (w * im.naturalHeight) / im.naturalWidth; upright(tx, ty, () => g.drawImage(im, (h & 32 ? tx + w / 2 : tx - w / 2), ty - hh + 2, h & 32 ? -w : w, hh), g); continue; }
+        if (S.season === 3) continue;
+        g.strokeStyle = S.season ? 'rgba(150,130,70,0.85)' : 'rgba(96,120,58,0.9)';
         g.lineWidth = 1.1; g.lineCap = 'round';
         g.beginPath();
         for (let k = -1; k <= 1; k++) { g.moveTo(tx + k * 1.4, ty + 2); g.lineTo(tx + k * 2.8 + ((h >>> 4) % 3 - 1), ty - 3.2 - (k === 0 ? 1.4 : 0)); }
         g.stroke();
-      } else {
-        // a small stone, darker below and lit on top
+      } else if (!tile) {
+        // a small stone, darker below and lit on top (the painted ground has its own)
         const off = side * (3 + ((h >>> 6) % 8)), px = x + nx * off, py = y + ny * off, rr = 0.7 + ((h >>> 9) % 3) * 0.35;
         g.fillStyle = 'rgba(30,22,14,0.55)'; g.beginPath(); g.ellipse(px, py + 0.4, rr * 1.2, rr * 0.8, 0, 0, Math.PI * 2); g.fill();
         g.fillStyle = 'rgba(196,180,150,0.75)'; g.beginPath(); g.ellipse(px - 0.2, py - 0.2, rr, rr * 0.65, 0, 0, Math.PI * 2); g.fill();
+      } else if ((h >>> 7) % 5 === 0 && ready('fx-pebbles')) {
+        const off = side * (12 + (h % 3)), px = x + nx * off, py = y + ny * off, w = 6;
+        upright(px, py, () => g.drawImage(ART['fx-pebbles'], px - w / 2, py - w * 0.6, w, w * 0.8), g);
       }
     }
   }
@@ -2363,6 +2402,12 @@ function drawGarrison(t, s) {
 }
 // Erwin Teluron, drawn in code until his figurine is painted: a tall smith in a leather apron,
 // hammer in one hand and the ember glowing in the other. A gold ring under him marks the hero.
+function heroWant(h) {
+  const held = S.enemies.find((e) => !e.dead && e.heldBy === h && e.held);
+  const tg = held || (h.faceAt && S.time - h.faceAt.t < 1.5 ? h.faceAt : null);
+  if (tg) { const d = screenX(tg.x, tg.y) - screenX(h.x, h.y); return Math.abs(d) > 2 ? Math.sign(d) : 0; }
+  return 0;
+}
 function drawHero() {
   const h = S.hero;
   if (!h) return;
@@ -2389,7 +2434,10 @@ function drawHero() {
   upright(x, y, () => {
     ctx.save();
     ctx.translate(x, y - bob);
-    ctx.scale(h.face < 0 ? -1.2 : 1.2, 1.2); // a head taller than the militia: he is over six and a half feet
+    // Walking: faces the way it goes. Standing and fighting: faces the foe it strikes (h.face is set in
+    // board terms, so it is turned into screen terms when the board lies on its side).
+    const fk = facing(h, screenX(h.x, h.y), h.walking ? 0 : heroWant(h));
+    ctx.scale(1.2 * fk, 1.2); // a head taller than the militia: he is over six and a half feet
     // the ring at his feet
     ctx.strokeStyle = lit ? 'rgba(255,170,60,0.95)' : 'rgba(240,196,90,0.85)'; ctx.lineWidth = 1.6;
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
@@ -2418,7 +2466,7 @@ function drawFigure(kind, swing, bob, h) {
   // The painted figurines (Eric's sheets 6 and 7): the action pose while striking, shooting or
   // using a skill, Erwin's walk while he moves, else the standing pose.
   const acting = (h && (h.loosed > 0 || S.time < (h.skillUntil || 0))) || Math.abs(swing) > 0.35;
-  const pose = acting && ready('fg-' + kind + '-act') ? '-act' : kind === 'erwin' && h && h.walking && ready('fg-erwin-walk') ? '-walk' : '';
+  const pose = acting && ready('fg-' + kind + '-act') ? '-act' : h && h.walking && ready('fg-' + kind + '-walk') ? '-walk' : '';
   if (sprite('fg-' + kind + pose, 0, bob + 3, FIG_W[kind] || 30)) return;
   if (kind === 'gideon') { drawGideon(swing, bob, h); return; }
   if (FIGURES[kind]) { FIGURES[kind](swing, bob, h); return; }
@@ -2561,7 +2609,9 @@ function drawCameo() {
     ctx.save();
     ctx.globalAlpha = Math.max(0, a);
     ctx.translate(c.x, c.y + 6);
-    ctx.scale(1.5, 1.5);
+    // Faces back up the road, toward the foes coming on.
+    if (c.want === undefined) { const [bx, by] = pointAt(S, Math.max(0, c.d - 12)); const d = screenX(bx, by) - screenX(c.x, c.y); c.want = Math.abs(d) > 1 ? Math.sign(d) : 1; }
+    ctx.scale(1.5 * facing(c, screenX(c.x, c.y), c.want), 1.5);
     // A warm glow under and behind them, so a cameo reads at a glance among the foes.
     const pulse = 0.75 + 0.25 * Math.sin(c.t * 5);
     const gl = ctx.createRadialGradient ? ctx.createRadialGradient(0, -14, 2, 0, -14, 30) : null;
@@ -2860,8 +2910,19 @@ const FIG = { processed: ['fg-processed', 26], deserter: ['fg-deserter', 26], au
 const DEATH = { processed: ['#c8c8be', 'wisp'], deserter: ['#a5865e', 'dust'], auger: ['#8a6a3c', 'feathers'], greatauger: ['#6b4a2a', 'feathers'],
   golem: ['#8d8a82', 'stones'], breck: ['#7d2a26', 'boss'], dreid: ['#3b4150', 'boss'], vile: ['#2c3138', 'boss'],
   hound: ['#6f716b', 'dust'], mender: ['#8e978a', 'wisp'], ironclad: ['#3d4650', 'stones'] };
+const DEATH_ART = { wisp: 'fx-ghost', dust: 'fx-puff', feathers: 'fx-feathers', stones: 'fx-chips', boss: 'fx-fireburst' };
 function drawDeath(f, k) {
   const [col, how] = DEATH[f.kind] || ['#c8c8be', 'dust'];
+  const art = DEATH_ART[how];
+  if (art && ready(art)) {
+    const a = 1 - k;
+    if (how === 'wisp') { fxArt('fx-puff', f.x, f.y + 4, 14 + 10 * k, 0.5 * a); fxArt('fx-ghost', f.x, f.y - 8 - 26 * k, 14 + 6 * k, 0.85 * a); }
+    else if (how === 'boss') { fxArt('fx-puff', f.x, f.y, 50 + 80 * k, 0.7 * a); fxArt('fx-fireburst', f.x, f.y, 30 + 90 * k, 0.8 * a, k); fxArt('fx-sparks', f.x, f.y - 10, 40 + 80 * k, a); }
+    else if (how === 'feathers') fxArt('fx-feathers', f.x, f.y - 4 - 8 * k, 16 + 18 * k, a, k * 0.8);
+    else if (how === 'stones') { fxArt('fx-chips', f.x, f.y, 14 + 24 * k, a); fxArt('fx-puff', f.x, f.y + 4, 12 + 14 * k, 0.4 * a); }
+    else fxArt('fx-puff', f.x, f.y + 2, 12 + 20 * k, 0.75 * a);
+    return;
+  }
   const a = 1 - k, seed = (f.x * 7 + f.y * 13) % 6.28;
   ctx.save();
   ctx.globalAlpha = 0.45 * a; ctx.fillStyle = col;
@@ -2902,6 +2963,33 @@ function flashOf(n) {
   return key;
 }
 
+// Which way a piece faces on screen (Eric, 20 Dec: every piece faces the way it moves). The
+// pictures face right as painted; a piece moving left is mirrored, and a change of direction turns it
+// over about a fifth of a second, squeezing through edge-on like a figurine spun on its base.
+// sx is where the piece is across the screen now; want, if given, forces a side (1 right, -1 left).
+const NATIVE_LEFT = { dreid: true }; // pictures painted facing left
+function facing(o, sx, want = 0, art = '') {
+  const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
+  if (o._fsx !== undefined && Math.abs(sx - o._fsx) > 0.02) o._fwant = sx < o._fsx ? -1 : 1;
+  o._fsx = sx;
+  if (want) o._fwant = want;
+  const goal = o._fwant || 1;
+  const dt = Math.min(0.1, Math.max(0, now - (o._ft || now)));
+  o._ft = now;
+  o._fk = o._fk === undefined ? goal : o._fk + Math.sign(goal - o._fk) * Math.min(Math.abs(goal - o._fk), dt * 10);
+  const k = Math.abs(o._fk) < 0.12 ? 0.12 * Math.sign(o._fk || goal) : o._fk;
+  return NATIVE_LEFT[art] ? -k : k;
+}
+// A painted effect (Eric's sheet 11) centred on x, y: w wide, faded by a, turned by rot (radians).
+// Returns false until its picture has loaded, so the drawn stand-in can show instead.
+function fxArt(n, x, y, w, a = 1, rot = 0, flipX = 1) {
+  if (!ready(n) || a <= 0) return false;
+  const im = ART[n], h = (w * im.naturalHeight) / im.naturalWidth;
+  ctx.save(); ctx.globalAlpha *= Math.min(1, a); ctx.translate(x, y); if (rot) ctx.rotate(rot); if (flipX !== 1) ctx.scale(flipX, 1);
+  ctx.drawImage(im, -w / 2, -h / 2, w, h); ctx.restore();
+  return true;
+}
+const screenX = (x, y) => (turned ? y : x); // across the screen, whichever way the board lies
 function figure(e, t) {
   const f = FIG[e.type];
   if (!f) return false;
@@ -2910,16 +2998,16 @@ function figure(e, t) {
   const boss = ENEMIES[e.type].boss, w = f[1];
   const bob = Math.sin(t * (boss ? 4 : e.type === 'golem' ? 3 : 9) + e.bob) * (e.stun > 0 ? 0 : 1.3);
   const lift = e.air > 0 ? (boss ? 18 : 14) : 0;
-  const ex = turned ? e.y : e.x; // which way it walks across the screen
-  if (e.lastX !== undefined && Math.abs(ex - e.lastX) > 0.01) e.faceLeft = ex < e.lastX;
-  e.lastX = ex;
+  const fk = facing(e, screenX(e.x, e.y), 0, e.type);
   const foot = e.y + w * 0.42;
   ctx.fillStyle = lift ? 'rgba(0,0,0,0.18)' : 'rgba(0,0,0,0.3)';
   ctx.beginPath(); ctx.ellipse(e.x, foot - 2, w * 0.34, w * 0.13, 0, 0, Math.PI * 2); ctx.fill();
   const squash = e.hit > 0 ? 1 - e.hit * 0.6 : 1; // a little squash when struck
-  sprite(n, e.x, foot + bob - lift, w * (2 - squash), !!e.faceLeft);
-  if (e.hit > 0) { ctx.globalAlpha = Math.min(1, e.hit / 0.12) * 0.75; sprite(flashOf(n), e.x, foot + bob - lift, w * (2 - squash), !!e.faceLeft); ctx.globalAlpha = 1; }
+  sprite(n, e.x, foot + bob - lift, w * (2 - squash), fk);
+  if (e.hit > 0) { ctx.globalAlpha = Math.min(1, e.hit / 0.12) * 0.75; sprite(flashOf(n), e.x, foot + bob - lift, w * (2 - squash), fk); ctx.globalAlpha = 1; }
   const top = foot - lift - w * 1.15;
+  if (e.stun > 0 && ready('fx-stun')) fxArt('fx-stun', e.x, foot - lift - w * 1.2, w * 0.7, 1, S.time * 4);
+  if (e.chill && e.chill.time > 0 && ready('fx-frost')) fxArt('fx-frost', e.x + w * 0.3, foot - lift - w * 0.4, w * 0.35, 0.85);
   if (e.stun > 0) { // a thin blue ring at the feet
     ctx.strokeStyle = 'rgba(127,178,230,0.7)'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.ellipse(e.x, foot - 2 - lift, w * 0.36, w * 0.14, 0, 0, Math.PI * 2); ctx.stroke();
@@ -2934,14 +3022,11 @@ function drawEnemy(e, t) {
   if (figure(e, t)) return;
   if (e.type === 'deserter' && ready('ic-raider')) {
     const bob = Math.sin(t * 10 + e.bob) * (e.stun > 0 ? 0 : 1.2);
-    const ex = turned ? e.y : e.x; // which way it walks across the screen
-    const flip = e.lastX !== undefined && ex < e.lastX - 0.01;
-    if (e.lastX !== undefined && Math.abs(ex - e.lastX) > 0.01) e.faceLeft = flip;
-    e.lastX = ex;
+    const fk = facing(e, screenX(e.x, e.y));
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath(); ctx.ellipse(e.x, e.y + 10, 9, 3.5, 0, 0, Math.PI * 2); ctx.fill();
     if (e.hit > 0) ctx.globalAlpha = 0.6;
-    sprite('ic-raider', e.x, e.y + 12 + bob, 28, !!e.faceLeft);
+    sprite('ic-raider', e.x, e.y + 12 + bob, 28, fk);
     ctx.globalAlpha = 1;
     if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, 13, 0, Math.PI * 2); ctx.stroke(); }
     ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, e.y - 22, 20, 3);
@@ -3213,6 +3298,8 @@ function render() {
   for (const e of [...S.enemies].sort((a, b) => layer(a) - layer(b))) upright(e.x, e.y, () => drawEnemy(e, S.time));
   // Burning enemies: a few flickering flames.
   for (const e of S.enemies) if (e.burn && !e.dead) upright(e.x, e.y, () => {
+    const fl = 0.85 + 0.15 * Math.sin(S.time * 18 + e.bob);
+    if (ready('fx-flame')) { ctx.save(); ctx.translate(e.x, e.y - 4); ctx.scale(1, fl); fxArt('fx-flame', 0, -4, 11, 0.95); ctx.restore(); fxArt('fx-flame', e.x + 5, e.y - 2, 7, 0.8, 0.2); return; }
     for (let i = 0; i < 3; i++) {
       const fl = Math.sin(S.time * 20 + i * 2 + e.bob) * 1.5;
       ctx.fillStyle = i === 1 ? 'rgba(255,214,90,0.9)' : 'rgba(232,110,40,0.85)';
@@ -3224,6 +3311,8 @@ function render() {
   ctx.lineCap = 'round';
   for (const s of S.shots) {
     const dx = s.x - s.px, dy = s.y - s.py;
+    if (!s.ember && (dx || dy) && fxArt(s.bolt ? 'fx-bolt' : 'fx-arrow', s.x - dx, s.y - dy, s.bolt ? 18 : 13, 1, Math.atan2(dy, dx))) continue;
+    if (s.ember && fxArt('fx-flame', s.x, s.y - 1, 9, 1, Math.atan2(dy, dx) + Math.PI / 2)) { fxArt('fx-sparks', s.x - dx * 2, s.y - dy * 2, 8, 0.6); continue; }
     if (s.ember) {
       ctx.fillStyle = 'rgba(232,110,40,0.5)'; ctx.beginPath(); ctx.arc(s.x - dx * 2, s.y - dy * 2, 3, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffcf5a'; ctx.beginPath(); ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2); ctx.fill();
@@ -3236,11 +3325,17 @@ function render() {
 
   for (const f of S.fx) {
     const k = f.t / 0.6;
-    if (f.type === 'ring') {
+    if (f.type === 'ring' && f.smoke && ready('fx-puff')) {
+      for (let i = 0; i < 7; i++) { const a2 = i * 0.9, r = f.r * (0.25 + 0.6 * k) * (0.6 + (i % 3) * 0.2); fxArt('fx-puff', f.x + Math.cos(a2) * r, f.y + Math.sin(a2) * r * 0.6, 18 + 22 * k, 0.85 * (1 - k)); }
+    } else if (f.type === 'ring' && f.mend && fxArt('fx-heal', f.x, f.y - 8, 26 + 20 * k, 1 - k)) {
+      // leaves and a green glow where someone is mended
+    } else if (f.type === 'ring') {
       ctx.strokeStyle = f.fire ? `rgba(232,140,60,${1 - k})` : f.mend ? `rgba(150,210,140,${0.8 * (1 - k)})` : f.gold ? `rgba(244,200,96,${1 - k})` : `rgba(127,178,230,${1 - k})`; ctx.lineWidth = 3 * (1 - k) + 1;
       ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.3 + 0.7 * k), 0, Math.PI * 2); ctx.stroke();
     } else if (f.type === 'puff') {
       drawDeath(f, k);
+    } else if (f.type === 'ember' && fxArt('fx-sparks', f.x, f.y, 20 + 40 * k, 1 - k, k * 0.6)) {
+      // sparks from an ember that reached the hearth
     } else if (f.type === 'ember') {
       ctx.fillStyle = `rgba(224,138,58,${1 - k})`;
       ctx.beginPath(); ctx.arc(f.x, f.y, 10 + 30 * k, 0, Math.PI * 2); ctx.fill();
@@ -3433,6 +3528,12 @@ function renderSpells() {
 // Embers falling on a spot: a hot ring and sparks coming down.
 function drawEmberfall(f) {
   const k = f.t / 0.9;
+  if (ready('fx-fireburst')) {
+    fxArt('fx-fireburst', f.x, f.y, f.r * 2 * (0.55 + 0.5 * k), 0.9 * (1 - k * k), k * 1.2);
+    for (let i = 0; i < 6; i++) { const a = i * 2.39, d = (i % 3) / 3 * f.r * 0.8, fall = Math.min(1, k * 2.2 + (i % 3) * 0.1); fxArt('fx-flame', f.x + Math.cos(a) * d, f.y + Math.sin(a) * d - 60 * (1 - fall), 10, 1 - k); }
+    fxArt('fx-sparks', f.x, f.y, f.r * 1.4 * (0.4 + k), 1 - k);
+    return;
+  }
   ctx.fillStyle = `rgba(232,110,40,${0.28 * (1 - k)})`;
   ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = `rgba(255,190,90,${1 - k})`; ctx.lineWidth = 3 * (1 - k) + 1;

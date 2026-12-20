@@ -1403,3 +1403,5 @@ body.wide #cameocard { top: 26%; }
 #pop .ring::before { background: radial-gradient(circle, rgba(20,14,8,0) 45%, rgba(20,14,8,.22) 74%, rgba(20,14,8,0) 76%); background: radial-gradient(circle, rgba(20,14,8,0) 40%, rgba(20,14,8,.18) 100%); }
 html, body, canvas, button { -webkit-tap-highlight-color: transparent; }
 #game:focus, #game:focus-visible { outline: none; }
+/* v0.42: the hamlet's chimney smoke is Eric's painted puff. */
+.hscene .puff { border-radius: 0; background: url(art/fx-puff.webp) center/contain no-repeat; opacity: .85; }

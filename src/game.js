@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.41.0';
+export const VERSION = '0.42.0';
 export const W = 360;
 export const H = 640;
 
@@ -254,7 +254,7 @@ export function heroSkill(S) {
   if (sk.kind === 'ward') S.wardZone = { x: h.x, y: h.y, r: sk.radius, until: S.time + sk.time, expose: sk.expose, slow: sk.slow };
   h.skillUntil = S.time + sk.time;
   h.skillAt = S.time + hs.cool;
-  S.fx.push({ type: sk.kind === 'volley' ? 'volley' : sk.kind === 'song' || sk.kind === 'smoke' ? 'ring' : 'emberfall', x: h.x, y: h.y, r: sk.radius, t: 0, gold: sk.kind === 'song', mend: sk.kind === 'smoke' });
+  S.fx.push({ type: sk.kind === 'volley' ? 'volley' : sk.kind === 'song' || sk.kind === 'smoke' ? 'ring' : 'emberfall', x: h.x, y: h.y, r: sk.radius, t: 0, gold: sk.kind === 'song', smoke: sk.kind === 'smoke' });
   S.shake = Math.max(S.shake, sk.kind === 'volley' || sk.kind === 'song' ? 0.2 : sk.kind === 'cannon' ? 0.7 : 0.4);
   S.events.push({ type: 'heroskill' });
   return true;
@@ -282,7 +282,7 @@ function cameoStep(S, dt) {
           if (sk.slow) e.chill = { slow: sk.slow, time: Math.max(2, sk.time || 0) };
         }
       }
-      S.fx.push({ type: sk.kind === 'volley' ? 'volley' : sk.kind === 'song' || sk.kind === 'smoke' || sk.kind === 'ward' ? 'ring' : 'emberfall', x: c.x, y: c.y, r: sk.radius, t: 0, gold: true });
+      S.fx.push({ type: sk.kind === 'volley' ? 'volley' : sk.kind === 'song' || sk.kind === 'smoke' || sk.kind === 'ward' ? 'ring' : 'emberfall', x: c.x, y: c.y, r: sk.radius, t: 0, gold: sk.kind !== 'smoke', smoke: sk.kind === 'smoke' });
       S.shake = Math.max(S.shake, 0.3);
       S.events.push({ type: 'heroskill', cameo: c.kind });
       // What the cameo did, so the game can say so (Eric, 20 Dec: make it clear how they helped).
@@ -321,6 +321,7 @@ function heroShoot(S, dt) {
   h.cool = hs.shoot.cooldown;
   h.loosed = 0.15;
   if (target.x !== h.x) h.face = target.x > h.x ? 1 : -1;
+  h.faceAt = { x: target.x, y: target.y, t: S.time }; // the screen turns this into a facing
   S.events.push({ type: 'arrow' });
 }
 // How much harder and faster a tower works with the hero near it.
