@@ -73,6 +73,8 @@ export const TRACKS = {
   // Eric's character themes (from the storyteller project, 20 Dec). They play in story scenes and on
   // the hero screen, never over a wave: the wave music always wins (Eric's rule).
   'hero-erwin': 'music/hero-erwin.mp3', 'hero-fox': 'music/hero-fox.mp3', 'hero-pike': 'music/hero-pike.mp3',
+  // Eric's themes for Gideon ("Gideons Childhood"), Simonus ("Timeless Resonance") and Eryss ("The Princess"), 20 Dec.
+  'hero-gideon': 'music/hero-gideon.mp3', 'hero-simonus': 'music/hero-simonus.mp3', 'hero-eryss': 'music/hero-eryss.mp3',
   ouldeon: 'music/ouldeon.mp3', triumph: 'music/triumph.mp3', lush: 'music/lush.mp3',
 };
 // Wave music for one season or stage, if it has its own: TRACKS['battle-s1'] for Goldturn,

@@ -1314,7 +1314,8 @@ function showHamlet() {
             chip('pt-breck', 'Map', () => showMap(showHamlet)),
             chip(`pt-${HERO}`, 'Hero', () => showHeroes(showHamlet)),
             chip('tw-watch3a', 'Tree', () => showTree(showHamlet)),
-            chip('pt-ouldeon', 'Tales', showTales),
+            chip('pt-ouldeon', 'Tales', () => showTales()),
+            chip('ic-b-bell', 'Music', () => showJukebox(showHamlet)),
             chip('ic-ledger', 'Ledger', () => showLedger(showHamlet)),
             chip('ic-f-chest', `Deeds ${Object.keys(HAM.deeds || {}).length}/${DEEDS.length}`, showDeeds),
             chip('ic-b-watchfire', 'Settings', () => showSettings(showHamlet)),
@@ -1324,15 +1325,14 @@ function showHamlet() {
               showHamlet();
             })] : []),
           ]),
-          ...(HAM.runs ? [el('p', { class: 'stats', text: records(HAM).slice(0, 3).join(' · ') })] : []),
         ]),
       ]),
     ],
     foot: [
       diffRow(() => showHamlet()),
       el('div', { class: 'frow' }, [
-        ...(snap ? [el('button', { class: 'primary', text: `Carry on: ${runLabel(snap)}`, on: () => carryOn(snap) })] : []),
-        el('button', { class: snap ? 'ghost' : 'primary', text: snap ? 'New year' : 'Begin a new year', on: () => beginYear(showHamlet) }),
+        ...(snap ? [el('button', { class: 'primary go', text: `Carry on: ${runLabel(snap)}`, on: () => carryOn(snap) })] : []),
+        el('button', { class: snap ? 'ghost' : 'primary go', text: snap ? 'New year' : 'Begin a new year', on: () => beginYear(showHamlet) }),
       ]),
     ],
   }));
@@ -1504,7 +1504,7 @@ overlay.replaceChildren = (...kids) => {
   const q = (sel) => (overlay.querySelector ? overlay.querySelector(sel) : null);
   const oldBody = q('.dbody'), oldTitle = q('.dhead h1');
   const keep = oldBody && oldTitle ? { title: oldTitle.textContent, top: oldBody.scrollTop } : null;
-  if (overlay.classList && overlay.classList.toggle) { overlay.classList.toggle('titlescreen', false); overlay.classList.toggle('scenescreen', false); }
+  if (overlay.classList && overlay.classList.toggle) { overlay.classList.toggle('titlescreen', false); overlay.classList.toggle('scenescreen', false); overlay.classList.toggle('v42', false); }
   overlaySwap(...kids);
   const newBody = q('.dbody'), newTitle = q('.dhead h1');
   if (keep && newBody && newTitle && newTitle.textContent === keep.title) newBody.scrollTop = keep.top;
@@ -1598,9 +1598,9 @@ function scene(id, then, force = false) {
   draw();
 }
 // The hamlet's list of tales: every scene seen so far, to play again.
-function showTales() {
+function showTales(back = showHamlet) {
   overlay.replaceChildren(dialog({
-    cls: 'talespanel', kicker: 'Told by the hearth', title: 'Tales', close: showHamlet,
+    cls: 'talespanel', kicker: 'Told by the hearth', title: 'Tales', close: back,
     body: [el('div', { class: 'tales' }, TALE_ORDER.map((id) => {
       const sc = SCENES[id], seen = taleSeen(id);
       return el(seen ? 'button' : 'div', { class: 'tale' + (seen ? '' : ' locked'), ...(seen ? { on: () => scene(id, showTales, true) } : {}) }, [
@@ -1609,7 +1609,55 @@ function showTales() {
         el('span', { class: 'chev', text: seen ? '▶' : '' }),
       ]);
     }))],
-    foot: [el('button', { class: 'primary', text: 'Back to the hamlet', on: showHamlet })],
+    foot: [el('button', { class: 'primary', text: back === showHamlet ? 'Back to the hamlet' : 'Back', on: back })],
+  }));
+  overlay.hidden = false;
+}
+
+// ---------- the jukebox ----------
+// Every piece of Eric's music, to play by itself (Eric, 20 Dec). Where each one plays in the game is
+// Claude's own note. Leaving puts back the music of the screen you return to.
+const JUKEBOX = [
+  ['hamlet', 'Still Burning Strong', 'The title, the hamlet and the quiet between waves', 'hs-cottage2'],
+  ['battle-s0', "It's Only a Game", 'Waves in Greenrise and Ironmonth', 'tw-watch3a'],
+  ['battle-s1', 'Survival Not Victory', "Waves in Goldturn, at Dove's Landing and the Holdfast", 'tw-ballista3a'],
+  ['battle-s3', 'The Battle of Anchorhead', 'Waves in Deepcold and the Long Night', 'pt-vile'],
+  ['hero-erwin', "Erwin's Ember", 'Erwin Teluron', 'pt-erwin'],
+  ['hero-gideon', "Gideon's Childhood", 'Gideon Castell', 'pt-gideon'],
+  ['hero-simonus', 'Timeless Resonance', 'Simonus', 'pt-simonus'],
+  ['hero-pike', 'The Heist: This Means War', 'Pike Daggert', 'pt-pike'],
+  ['hero-fox', 'The Fox', 'The Fox', 'pt-fox'],
+  ['hero-eryss', 'The Princess', 'Eryss', 'pt-eryss'],
+  ['ouldeon', 'Ouldeon Theme', "Ouldeon's tales", 'pt-ouldeon'],
+  ['triumph', 'Soaring Horns of Destiny', 'A whole year held', 'ic-crown'],
+  ['lush', 'A Lush Place', 'Quiet moments', 'hs-tree'],
+];
+let jukeOn = null;
+function showJukebox(back = showHamlet) {
+  const leave = () => { jukeOn = null; back(); };
+  const pick = JUKEBOX.find((t) => t[0] === jukeOn);
+  overlay.replaceChildren(dialog({
+    cls: 'jukepanel', kicker: 'By the hearth', title: 'The music', close: leave,
+    body: [
+      el('div', { class: 'jnow' + (pick ? ' on' : '') }, [
+        el('span', { class: 'jdisc' }, [el('img', { src: `art/${pick ? pick[3] : 'ic-b-bell'}.webp`, alt: '' })]),
+        el('div', { class: 'jtext' }, [
+          el('p', { class: 'kick', text: pick ? 'Now playing' : 'The jukebox' }),
+          el('p', { class: 'otitle', text: pick ? pick[1] : 'Pick a song' }),
+          el('p', { class: 'small', text: pick ? pick[2] : "Every song in the game, by Eric. Tap one to hear it." }),
+        ]),
+      ]),
+      el('div', { class: 'jlist' }, JUKEBOX.filter((t) => sound.TRACKS[t[0]]).map(([k, name, where, img]) => el('button', { class: 'jrow' + (jukeOn === k ? ' on' : ''), 'aria-pressed': String(jukeOn === k), on: () => {
+        jukeOn = jukeOn === k ? null : k;
+        sound.music(jukeOn || 'title', { fromStart: true });
+        showJukebox(back);
+      } }, [
+        el('img', { class: 'jpic', src: `art/${img}.webp`, alt: '' }),
+        el('span', { class: 'jname' }, [el('b', { text: name }), el('span', { text: where })]),
+        el('span', { class: 'jplay', 'aria-hidden': 'true', text: jukeOn === k ? '❚❚' : '▶' }),
+      ]))),
+    ],
+    foot: [el('button', { class: 'primary', text: 'Back', on: leave })],
   }));
   overlay.hidden = false;
 }
@@ -1970,10 +2018,30 @@ function embers(kind = '') {
   return el('div', { class: 'embers ' + kind, 'aria-hidden': 'true' }, Array.from({ length: 18 }, (_, i) => el('i', { style: `left:${(i * 53) % 100}%;animation-delay:${-((i * 7) % 11)}s;animation-duration:${8 + (i % 5) * 2}s;--dx:${((i % 7) - 3) * 14}px` })));
 }
 
+// The title: the painting, the name, and the two choices that start a year (who stands with you,
+// and where the road goes) as large framed medallions around a gold Begin. The rest are small round
+// buttons along the bottom (Eric, 20 Dec: an inviting game, not a website).
+const heroChosen = () => HERO_ORDER.includes(store.get(HERO_KEY));
 function showTitle() {
   const snap = savedRun();
   const L = levelOf(HAM), pts = pointsOf(HAM);
-  const tile = (img, label, on, badge) => el('button', { class: 'ttile', text: label, on, ...(badge ? { 'data-badge': badge } : {}) }, [el('img', { src: `art/${img}.webp`, alt: '' })]);
+  const stars = HAM.stars || [0, 0, 0, 0];
+  const chosen = heroChosen();
+  const medal = (cls, img, kick, name, sub, on, label) => el('button', { class: 'tmedal ' + cls, 'aria-label': label, on }, [
+    el('span', { class: 'tmring' }, img ? [el('img', { src: `art/${img}.webp`, alt: '' })] : [el('span', { class: 'tmq', text: '?' })]),
+    el('span', { class: 'tmkick', text: kick }),
+    el('span', { class: 'tmname', text: name }),
+    el('span', { class: 'tmsub', text: sub }),
+  ]);
+  const round = (img, label, on, badge) => el('button', { class: 'tround', 'aria-label': label, on, ...(badge ? { 'data-badge': badge } : {}) }, [
+    el('span', { class: 'trpic' }, [el('img', { src: `art/${img}.webp`, alt: '' })]),
+    el('span', { class: 'trname', text: label }),
+  ]);
+  const begin = () => {
+    if (snap) { carryOn(snap); return; }
+    if (!chosen) { beginYear(showTitle); return; } // the first year: meet the heroes first
+    restart();
+  };
   overlay.replaceChildren(
     embers(),
     el('div', { class: 'titlehead' }, [
@@ -1982,23 +2050,30 @@ function showTitle() {
       el('span', { class: 'rule', 'aria-hidden': 'true' }),
       el('p', { class: 'tagline', text: snap ? `${runLabel(snap)}. The hearth is waiting.` : 'Greenrise has come, and so has the Wither.' }),
     ]),
-    el('div', { class: 'titlemenu' }, [
-      snap
-        ? el('button', { class: 'big', text: 'Carry on', 'data-sub': runLabel(snap), on: () => carryOn(snap) })
-        : el('button', { class: 'big', text: 'Begin', 'data-sub': `Greenrise · ${DIFFS[chosenDiff()].name}`, on: () => beginYear(showTitle) }),
-      el('div', { class: 'ttiles' }, [
-        ...(MODE === 'season' ? [tile('hs-cottage2', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
-        tile(`pt-${HERO}`, 'Hero', () => showHeroes(showTitle)),
-        ...(MODE === 'season' ? [tile('pt-breck', 'Map', () => showMap(showTitle))] : []),
-        tile('tw-watch3a', 'Growth tree', () => showTree(showTitle)),
-        tile('ic-b-smithy', 'Settings', () => showSettings(showTitle)),
+    el('div', { class: 'tstart' }, [
+      el('div', { class: 'tchoices' }, [
+        medal('hero' + (chosen ? '' : ' empty'), chosen ? `pt-${HERO}` : '', 'Your hero', chosen ? heroFirst(HERO) : 'Choose a hero', chosen ? 'Tap to change' : 'Tap to meet them', () => showHeroes(showTitle), chosen ? `Your hero: ${HEROES[HERO].name}. Tap to change.` : 'Choose your hero'),
+        el('div', { class: 'tcenter' }, [
+          el('button', { class: 'primary go tbegin', on: begin }, [
+            el('span', { class: 'tbmain', text: snap ? 'Carry on' : 'Begin' }),
+            el('span', { class: 'tbsub', text: snap ? runLabel(snap) : `${SEASONS[0].name} · ${DIFFS[chosenDiff()].name}` }),
+          ]),
+          ...(snap ? [] : [diffRow((k) => { setDiff(S, k); showTitle(); })]),
+        ]),
+        ...(MODE === 'season' ? [medal('map', 'dtr-map', 'The campaign', 'The Far Reach', `${stars.reduce((a2, b2) => a2 + b2, 0)} of 12 stars`, () => showMap(showTitle), 'Open the campaign map')] : []),
       ]),
-      ...(snap ? [] : [diffRow((k) => { setDiff(S, k); showTitle(); })]),
-      ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 3), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
     ]),
+    el('div', { class: 'trow' }, [
+      ...(MODE === 'season' ? [round('hs-cottage2', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
+      round('tw-watch3a', 'Towers', () => showTree(showTitle)),
+      round('pt-ouldeon', 'Tales', () => showTales(showTitle)),
+      round('ic-b-bell', 'Music', () => showJukebox(showTitle)),
+      round('ic-b-smithy', 'Settings', () => showSettings(showTitle)),
+    ]),
+    ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 2), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
     el('p', { class: 'version', text: `Alpha v${VERSION}` }),
   );
-  if (overlay.classList && overlay.classList.toggle) overlay.classList.toggle('titlescreen', true);
+  if (overlay.classList && overlay.classList.toggle) { overlay.classList.toggle('titlescreen', true); overlay.classList.toggle('v42', true); }
   overlay.hidden = false;
   sound.music('title');
 }
@@ -2017,7 +2092,7 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
   'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
   'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
-  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'gd-spring', 'gd-summer', 'gd-autumn', 'gd-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gd-spring', 'gd-summer', 'gd-autumn', 'gd-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
   if (typeof Image === 'undefined') break;
   const img = new Image();
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
@@ -2364,6 +2439,8 @@ const TOWER_W = { 'tw-watch': 37.8, 'tw-watch2': 37.8, 'tw-signal': 36.9, 'tw-si
 
 // A small round badge with an up arrow, beside a tower's shoulder.
 function drawUpMark(x, y, ready) {
+  // Eric's painted token (sheet 13): full and glowing when affordable, faded when not.
+  if (ART['ui-upmark'] && ART['ui-upmark'].complete && ART['ui-upmark'].naturalWidth) { fxArt('ui-upmark', x, y, ready ? 15 : 12, ready ? 1 : 0.45); return; }
   ctx.save();
   ctx.globalAlpha = ready ? 1 : 0.45;
   ctx.fillStyle = ready ? '#e0b44c' : '#4a4238';
@@ -2379,6 +2456,7 @@ function drawUpMark(x, y, ready) {
 // A master tower keeps its upgraded picture and flies a small gold pennant from its left shoulder.
 function drawPennant(t, w) {
   const x = t.x - w * 0.42, top = t.y - 24, wave = Math.sin(performance.now() / 260 + t.c) * 1.5;
+  if (ready('ui-pennant')) { const sway = 1 + 0.06 * Math.sin(performance.now() / 260 + t.c); fxArt('ui-pennant', x + 4, top + 5, 15, 1, 0, sway); return; }
   ctx.strokeStyle = '#3b2a1c'; ctx.lineWidth = 1.6;
   ctx.beginPath(); ctx.moveTo(x, top + 16); ctx.lineTo(x, top - 2); ctx.stroke();
   ctx.fillStyle = t.path ? '#c0563f' : '#e0b44c'; ctx.strokeStyle = t.path ? '#5e2419' : '#7a5a1c'; ctx.lineWidth = 1; // gold for the first path, red for the second
@@ -2598,6 +2676,8 @@ function drawWard() {
     const k = 0.7 + 0.3 * Math.sin(S.time * 6);
     ctx.fillStyle = `rgba(150,195,250,${0.1 * k})`; ctx.strokeStyle = `rgba(190,220,255,${0.6 * k})`; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Eric's rune circle (sheet 13), turning slowly inside the ward.
+    if (ready('fx-wardring')) { const im = ART['fx-wardring']; ctx.save(); ctx.globalAlpha = 0.85 * k; ctx.translate(z.x, z.y); ctx.rotate(S.time * 0.3); ctx.drawImage(im, -z.r, -z.r, z.r * 2, z.r * 2); ctx.restore(); }
   }
 }
 // A hero you didn't choose, on the road for a moment: fades in, strikes, says a line, fades out.
@@ -3128,10 +3208,12 @@ function drawSnow(t) {
   ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
   const sw = vw / k, sh = vh / k, n = Math.round(46 * (sw * sh) / (360 * 640));
   ctx.fillStyle = 'rgba(245,248,252,0.8)';
+  const flake = ready('fx-snow');
   for (let i = 0; i < n; i++) {
     const h = hash(i, 7);
     const x = ((h % 1000) / 1000 * sw + Math.sin(t * 0.7 + i) * 12 + t * 8) % sw;
     const y = (((h >>> 9) % 1000) / 1000 * sh + t * (18 + (h % 13))) % sh;
+    if (flake && h % 3 === 0) { fxArt('fx-snow', x, y, 5 + (h % 4), 0.85, t * 0.6 + i); continue; }
     ctx.beginPath(); ctx.arc(x, y, 0.8 + (h % 3) * 0.5, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
