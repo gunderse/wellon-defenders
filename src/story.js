@@ -287,6 +287,18 @@ export const BARKS = {
 };
 export const barkKey = (hero, when, i) => `bark-${hero}-${when}-${i + 1}`;
 
+// What a hero says when you tap their face on the hero screen (Eric, 20 Dec: "when selected each
+// character should say something in character"). Drafts; voiced as pick-<hero>.
+export const HERO_PICK = {
+  erwin: "Twenty years at the anvil and the fire never once went out. Point me at the road.",
+  gideon: "Thenmore and I have walked worse roads than this. I'll be in the trees.",
+  simonus: "Pick me, and I'll sing. I may forget why, but I'll sing.",
+  pike: "Pike Daggert, captain of the Wren. My papers say I'm a hero. I wrote them, but still.",
+  fox: "The Fox, at your service. Don't check your pockets until after the battle.",
+  eryss: "I have read every account of the Wither ever written. Let us give it a better ending.",
+};
+export const pickKey = (hero) => `pick-${hero}`;
+
 // Cameos: what a hero you didn't choose says when turning up for a moment in a wave. Drafts.
 export const CAMEOS = {
   erwin: ['Thought you could use a hammer.', 'Steel holds, Reeve!'],

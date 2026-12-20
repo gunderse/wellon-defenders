@@ -83,7 +83,7 @@ const MUSIC_GAIN = 0.32;
 const DUCK_SCENE = 0.45; // a scene is open: the words are on screen
 const DUCK_VOICE = 0.18; // a voiced line is playing
 let duck = 1;
-const musicLevel = () => (muted ? 0 : musicVol * MUSIC_GAIN * duck);
+const musicLevel = () => (muted ? 0 : musicVol * MUSIC_GAIN * duck * stingDip);
 let track = null; // { name, el, src }
 const els = {}; // one player per file, so the calm music picks up where it left off
 export const hasMusic = () => Object.keys(TRACKS).length > 0;
@@ -92,7 +92,7 @@ let pausedAll = false;
 export function pauseAll(p) {
   pausedAll = !!p;
   if (ctx) { try { if (p) ctx.suspend(); else ctx.resume(); } catch { /* not allowed */ } }
-  for (const el of [track && track.el, voiceEl]) {
+  for (const el of [track && track.el, voiceEl, stingEl]) {
     if (!el) continue;
     try { if (p) el.pause(); else { const q = el.play(); if (q && q.catch) q.catch(() => {}); } } catch { /* gone */ }
   }
@@ -120,6 +120,34 @@ export function music(place, opts = {}) {
     fade(el, 0, musicLevel(), name === 'battle' ? 500 : 1400);
   } catch { track = null; }
 }
+// A hero's theme for a few seconds over a wave, when that hero turns up as a cameo (Eric, 20 Dec:
+// "use it when selecting and during cameo"). The wave music still carries on underneath, only
+// lowered, and comes back up as the theme fades: the theme never takes the wave's place.
+let stingEl = null, stingDip = 1;
+const STING_UNDER = 0.3; // how far the wave music drops under a hero's theme
+export function sting(place, ms = 6000) {
+  if (pausedAll || muted || !TRACKS[place] || typeof Audio === 'undefined') return;
+  if (track && track.src === TRACKS[place]) return; // that theme is already playing
+  try {
+    if (stingEl) { try { stingEl.pause(); } catch { /* gone */ } }
+    const el = new Audio(TRACKS[place]);
+    stingEl = el;
+    el.volume = 0;
+    const p = el.play();
+    if (p && p.catch) p.catch(() => {});
+    stingDip = STING_UNDER;
+    if (track) fade(track.el, track.el.volume, musicLevel(), 600);
+    fade(el, 0, Math.min(1, musicVol * MUSIC_GAIN * 1.1 * duck), 700);
+    setTimeout(() => {
+      if (stingEl !== el) return;
+      fade(el, el.volume, 0, 1500, () => { try { el.pause(); } catch { /* gone */ } if (stingEl === el) stingEl = null; });
+      stingDip = 1;
+      if (track) fade(track.el, track.el.volume, musicLevel(), 1500);
+    }, ms);
+  } catch { stingEl = null; stingDip = 1; }
+}
+export const stinging = () => !!stingEl;
+
 // Lower the music while someone speaks: 'scene' (words on screen), 'voice' (a line is heard), or
 // null to bring it back.
 let duckKind = null;

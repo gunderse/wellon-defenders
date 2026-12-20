@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.40.0';
+export const VERSION = '0.41.0';
 export const W = 360;
 export const H = 640;
 
@@ -180,7 +180,7 @@ Object.assign(HEROES, {
   pike: {
     name: 'Pike Daggert', title: 'The forger', hp: 200, dps: 13, holds: 3, sheet: { str: 7, agi: 3, lore: 3 }, reach: 0, boost: 0, respawn: 15, regen: 12, speed: 100,
     blurb: 'Five foot two and a half, and immovable: plants on the road with a cutlass and holds three walkers at once.',
-    skill: { name: 'Broadside', kind: 'cannon', cool: 38, time: 0, burst: 60, radius: 70, stun: 0.8, icon: 'ic-f-fire',
+    skill: { name: 'Broadside', kind: 'cannon', cool: 38, time: 0, burst: 60, radius: 70, stun: 0.8, icon: 'ic-sk-broadside',
       blurb: "The Wren's cannon fires down the road: heavy harm to every foe close by, and a moment of ringing ears" },
     levels: 5, killsPer: 10,
   },
@@ -262,7 +262,7 @@ export function heroSkill(S) {
 // Cameos: heroes you didn't choose turn up now and then in a wave (at most once a wave, from the
 // second wave on), strike once with their skill where the foes are thickest at the front, say a line
 // and go. S.cameos lists who may come; the game fills it in. Chance and timing are drafts.
-export const CAMEO = { chance: 0.35, after: 8, stay: 4.5, strikeAt: 0.9, share: 0.8 };
+export const CAMEO = { chance: 0.35, after: 8, stay: 5.5, strikeAt: 1.1, share: 0.8 };
 function cameoStep(S, dt) {
   const c = S.cameo;
   if (c) {
@@ -270,10 +270,13 @@ function cameoStep(S, dt) {
     if (!c.struck && c.t >= CAMEO.strikeAt) {
       c.struck = true;
       const sk = HEROES[c.kind].skill, mul = seasonOf(S).hpMul * hpMulOf(S);
+      let hits = 0, felled = 0;
       for (const e of S.enemies) {
         if (e.dead || Math.hypot(e.x - c.x, e.y - c.y) > sk.radius) continue;
         const boss = ENEMIES[e.type].boss;
+        hits++;
         damage(S, e, Math.max(sk.burst, 14) * mul * CAMEO.share * (boss ? 0.5 : 1), 0, null);
+        if (e.dead) felled++;
         if (!e.dead) {
           if (sk.stun) e.stun = Math.max(e.stun, sk.stun * (ENEMIES[e.type].stunMul || 1));
           if (sk.slow) e.chill = { slow: sk.slow, time: Math.max(2, sk.time || 0) };
@@ -282,6 +285,9 @@ function cameoStep(S, dt) {
       S.fx.push({ type: sk.kind === 'volley' ? 'volley' : sk.kind === 'song' || sk.kind === 'smoke' || sk.kind === 'ward' ? 'ring' : 'emberfall', x: c.x, y: c.y, r: sk.radius, t: 0, gold: true });
       S.shake = Math.max(S.shake, 0.3);
       S.events.push({ type: 'heroskill', cameo: c.kind });
+      // What the cameo did, so the game can say so (Eric, 20 Dec: make it clear how they helped).
+      c.hits = hits; c.felled = felled;
+      S.events.push({ type: 'cameostrike', kind: c.kind, hits, felled, stun: !!sk.stun, slow: !!sk.slow });
     }
     if (c.t >= CAMEO.stay) S.cameo = null;
     return;
@@ -1203,6 +1209,8 @@ function broadsideStep(S, dt) {
   const at = { x: best.x, y: best.y };
   for (const e of live) if (Math.hypot(e.x - at.x, e.y - at.y) <= b.radius) damage(S, e, b.burst * (ENEMIES[e.type].boss ? 0.5 : 1), 2);
   S.events.push({ type: 'broadside', x: at.x, y: at.y });
+  S.fx.push({ type: 'emberfall', x: at.x, y: at.y, r: b.radius, t: 0 }, { type: 'icon', art: 'ic-sk-broadside', x: at.x, y: at.y - 26, t: 0, life: 1.4 });
+  S.shake = Math.max(S.shake, 0.4);
   S.texts.push({ x: at.x, y: at.y - 10, text: 'The Wren fires!', t: 0, big: true });
 }
 function closeWave(S, how) {
@@ -1589,7 +1597,7 @@ export function update(S, dt) {
   }
 
   for (const f of S.fx) f.t += dt;
-  S.fx = S.fx.filter((f) => f.t < (f.type === 'emberfall' ? 0.9 : 0.6));
+  S.fx = S.fx.filter((f) => f.t < (f.life || (f.type === 'emberfall' ? 0.9 : 0.6)));
   for (const tx of S.texts) tx.t += dt;
   S.texts = S.texts.filter((tx) => tx.t < (tx.life || 0.9));
 

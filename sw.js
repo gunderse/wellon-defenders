@@ -1,5 +1,5 @@
 // Keeps the game playable offline. Bump CACHE when shipping new files.
-const CACHE = 'defend-the-realm-v0.40.0';
+const CACHE = 'defend-the-realm-v0.41.0';
 const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
   './art/dtr-gate.webp',
   './art/fg-erwin.webp',
@@ -32,6 +32,13 @@ const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game
   './art/ui-btn-gold.webp',
   './art/ui-close.webp',
   './art/ui-rule.webp',
+  './art/ui-btn-bone.webp',
+  './art/ui-panel.webp',
+  './art/ui-parchment.webp',
+  './art/ic-sk-broadside.webp',
+  './art/st-saltmere.webp',
+  './art/st-ruins.webp',
+  './art/st-greyveil.webp',
   './art/dtr-hearth.webp',
   './art/gr-ash.webp',
   './art/gr-spring.webp',

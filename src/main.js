@@ -9,7 +9,7 @@ import {
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
 } from './game.js';
 import * as sound from './sound.js';
-import { SCENES, SPEAKERS, SEASON_SCENES, TALE_ORDER, voiceKey, BARKS, barkKey, CAMEOS, cameoKey, HELD_LINES, heldKey, CAMEO_REPLIES, replyKey, BOSS_LINES, bossLineKey, HERO_MID, midKey } from './story.js';
+import { SCENES, SPEAKERS, SEASON_SCENES, TALE_ORDER, voiceKey, BARKS, barkKey, CAMEOS, cameoKey, HELD_LINES, heldKey, CAMEO_REPLIES, replyKey, BOSS_LINES, bossLineKey, HERO_MID, midKey, HERO_PICK, pickKey } from './story.js';
 import { VOICED } from './voices.js';
 import { BUILDINGS, newHamlet, cleanHamlet, perks, nextLevel, canBuy, buy, bankRun, keptHome, markBanked, records, DEEDS, levelOf, pointsOf, canLearn, learn, unlearnAll, TALENTS, BRANCHES, MAX_LEVEL, forkOf } from './hamlet.js';
 
@@ -142,7 +142,7 @@ const TIP_TEXT = {
   send: 'When you are ready, tap Send the wave. The buttons at the top pause the game and speed it up.',
   upgrade: 'A gold arrow over a tower means you can afford to upgrade it. Tap the tower to see how.',
   early: 'The whole wave is out on the road. You can call the next one now for extra crowns.',
-  guide: 'If you forget what a tower does, the ? button at the top lists them all.',
+  guide: 'If you forget what a tower does, tap the guidebook at the top: it lists them all.',
   hero: 'Your hero holds the road beside the towers. Tap the hero, then the road, to move them. Their skill is the button under their face.',
   night: 'The Long Night has no end. Each night is harder, and each closes with a boss come back stronger. Hold as long as you can.',
 };
@@ -163,6 +163,18 @@ function wantTip() {
 }
 let tipTimer = 0;
 function hideTip() { tipNow = null; tipBox.hidden = true; }
+// A tip never sits over the panel at the bottom (the next wave, Send the wave): if they'd meet, the
+// tip moves up to sit just above it (Eric, 20 Dec: a tip hid the wave's foes and their NEW mark).
+function placeTip() {
+  if (tipBox.hidden || !tipBox.getBoundingClientRect || !sheet.getBoundingClientRect) return;
+  tipBox.style.bottom = '';
+  const t = tipBox.getBoundingClientRect(), sh = sheet.getBoundingClientRect();
+  if (!sh.height || sheet.hidden) return;
+  const meet = t.bottom > sh.top && t.top < sh.bottom && t.right > sh.left && t.left < sh.right;
+  if (!meet) return;
+  const z = uiZoom() || 1;
+  tipBox.style.bottom = `${Math.round((innerHeight - sh.top + 8) / z)}px`;
+}
 function checkTip() {
   const k = wantTip();
   if (k === tipNow) return;
@@ -180,6 +192,7 @@ function checkTip() {
     ]),
   );
   tipBox.hidden = false;
+  placeTip();
   clearTimeout(tipTimer);
   tipTimer = setTimeout(() => { if (tipNow === k) { seen(); hideTip(); } }, 9000);
 }
@@ -742,7 +755,7 @@ function nextWavePanel(i) {
   return el('div', { class: 'nextwave', 'aria-label': `Next wave: ${wavePreview(i, true)}` }, types.map((type) => {
     const boss = !!ENEMIES[type].boss;
     return el('span', { class: 'nwchip' + (boss ? ' boss' : '') }, [
-      portrait(type, boss ? 46 : 36),
+      portrait(type, boss ? 64 : 52),
       el('span', { class: 'nwcount', text: boss ? 'Boss' : '×' + count[type] }),
       ...(!HAM.seen[type] ? [el('span', { class: 'nwnew', text: 'New' })] : []),
     ]);
@@ -1156,27 +1169,30 @@ const LOTS = {
 const HW = 360, HH = 230;
 const pct = (x, y, w) => `left:${(x / HW) * 100}%;top:${(y / HH) * 100}%;width:${(w / HW) * 100}%`;
 let hamPick = null;
-const HAM_BG = `<svg class="hbg" viewBox="0 0 ${HW} ${HH}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
+const HAM_BG = () => `<svg class="hbg" viewBox="0 0 ${HW} ${HH}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
 <linearGradient id="hsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9b77a"/><stop offset=".55" stop-color="#f3d9a8"/><stop offset="1" stop-color="#e9dcb8"/></linearGradient>
 <linearGradient id="hgr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f8a42"/><stop offset="1" stop-color="#4f6a2e"/></linearGradient>
-<radialGradient id="hglow" cx=".5" cy=".62" r=".6"><stop offset="0" stop-color="#ffe2a0" stop-opacity=".35"/><stop offset="1" stop-color="#ffe2a0" stop-opacity="0"/></radialGradient></defs>
+<radialGradient id="hglow" cx=".5" cy=".62" r=".6"><stop offset="0" stop-color="#ffe2a0" stop-opacity=".35"/><stop offset="1" stop-color="#ffe2a0" stop-opacity="0"/></radialGradient>
+<radialGradient id="hvig" cx=".5" cy=".55" r=".75"><stop offset=".6" stop-color="#1a120a" stop-opacity="0"/><stop offset="1" stop-color="#1a120a" stop-opacity=".45"/></radialGradient>
+<pattern id="hgrass" patternUnits="userSpaceOnUse" width="90" height="90"><image href="art/gr-spring.webp" width="90" height="90"/></pattern>
+<pattern id="hdirt" patternUnits="userSpaceOnUse" width="64" height="64"><image href="${dirtURL()}" width="64" height="64"/></pattern></defs>
 <rect width="${HW}" height="${HH}" fill="url(#hsky)"/>
 <circle cx="292" cy="30" r="15" fill="#fff1c4" opacity=".9"/>
 <path d="M0 58 Q60 30 120 50 T240 40 T360 52 V90 H0Z" fill="#9aa56c" opacity=".8"/>
 <path d="M0 72 Q80 52 160 68 T300 60 T360 70 V100 H0Z" fill="#7f9452"/>
 <rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgr)"/>
+<rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgrass)" opacity=".92"/>
 <rect width="${HW}" height="${HH}" fill="url(#hglow)"/>
 <path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#3f6470" stroke-width="13" fill="none" opacity=".55"/>
 <path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#8cc3d6" stroke-width="9" fill="none"/>
 <path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#d9eef5" stroke-width="2" fill="none" stroke-dasharray="5 11" opacity=".8"/>
 <g fill="none" stroke-linecap="round"><path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#7a5c38" stroke-width="15" opacity=".55"/>
-<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#c9a873" stroke-width="12"/>
-<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#e3cc9a" stroke-width="5" stroke-dasharray="1 7" opacity=".9"/></g>
-<g fill="#f6cf63"><circle cx="82" cy="150" r="1.6"/><circle cx="236" cy="168" r="1.6"/><circle cx="160" cy="186" r="1.4"/><circle cx="270" cy="200" r="1.5"/></g><g fill="#f3a6c8"><circle cx="98" cy="160" r="1.5"/><circle cx="214" cy="190" r="1.4"/><circle cx="40" cy="210" r="1.5"/></g>
+<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="url(#hdirt)" stroke-width="12"/></g>
+<rect width="${HW}" height="${HH}" fill="url(#hvig)"/>
 </svg>`;
 function hamletScene() {
   const scene = el('div', { class: 'hscene' });
-  scene.innerHTML = HAM_BG;
+  scene.innerHTML = HAM_BG();
   const pic = (name, x, y, w, cls = '') => el('img', { class: 'hpic ' + cls, src: `art/${name}.webp`, alt: '', style: pct(x, y, w) });
   // The far edge: pines, and the old houses that were here before you.
   for (const [x, y, w] of [[14, 84, 26], [38, 80, 22], [328, 82, 26], [350, 86, 20], [64, 84, 18], [300, 80, 18]]) scene.append(pic(x % 2 ? 'hs-pine2' : 'hs-pine', x, y, w));
@@ -1316,7 +1332,7 @@ function showHamlet() {
       diffRow(() => showHamlet()),
       el('div', { class: 'frow' }, [
         ...(snap ? [el('button', { class: 'primary', text: `Carry on: ${runLabel(snap)}`, on: () => carryOn(snap) })] : []),
-        el('button', { class: snap ? 'ghost' : 'primary', text: snap ? 'New year' : 'Begin a new year', on: restart }),
+        el('button', { class: snap ? 'ghost' : 'primary', text: snap ? 'New year' : 'Begin a new year', on: () => beginYear(showHamlet) }),
       ]),
     ],
   }));
@@ -1588,7 +1604,7 @@ function showTales() {
     body: [el('div', { class: 'tales' }, TALE_ORDER.map((id) => {
       const sc = SCENES[id], seen = taleSeen(id);
       return el(seen ? 'button' : 'div', { class: 'tale' + (seen ? '' : ' locked'), ...(seen ? { on: () => scene(id, showTales, true) } : {}) }, [
-        el('span', { class: 'tpic look-' + sc.look }),
+        el('span', { class: 'tpic look-' + sc.look, ...(STAGE_ART[id] && seen ? { style: `background:url(art/${STAGE_ART[id]}.webp) center/cover` } : {}) }),
         el('span', { class: 'otext' }, [el('span', { class: 'kick', text: sc.kicker }), el('span', { class: 'oname', text: seen ? sc.title : 'Not yet told' })]),
         el('span', { class: 'chev', text: seen ? '▶' : '' }),
       ]);
@@ -1610,6 +1626,9 @@ const SEASON_BLURB = [
   'Snow, and something five hundred feet tall coming down the valley.',
 ];
 let mapPick = null;
+// Eric's painted medallions for the hero stages (sheet 10); other places show their boss.
+const STAGE_ART = { saltmere: 'st-saltmere', ruins: 'st-ruins', greyveil: 'st-greyveil' };
+const placeArt = (p) => (p.kind === 'stage' && STAGE_ART[p.id] ? STAGE_ART[p.id] : `pt-${p.boss}`);
 function mapPlaces() {
   const stars = HAM.stars || [0, 0, 0, 0];
   const far = HAM.best ? HAM.best.season + (HAM.best.won ? 1 : 0) : 0;
@@ -1648,7 +1667,7 @@ function showMap(back = showHamlet) {
     const clip = `clip-${p.id}`;
     g.append(sv('clipPath', { id: clip }, [sv('circle', { cx: x, cy: y, r: r - 2 })]));
     g.append(sv('circle', { cx: x, cy: y, r: r + 3, class: 'mring' }));
-    if (p.open) g.append(sv('image', { href: `art/pt-${p.boss}.webp`, x: x - r, y: y - r, width: r * 2, height: r * 2, 'clip-path': `url(#${clip})`, preserveAspectRatio: 'xMidYMid slice' }));
+    if (p.open) g.append(sv('image', { href: `art/${placeArt(p)}.webp`, x: x - r, y: y - r, width: r * 2, height: r * 2, 'clip-path': `url(#${clip})`, preserveAspectRatio: 'xMidYMid slice' }));
     else g.append(sv('text', { x, y: y + 6, class: 'mq' }, ['?']));
     g.append(sv('text', { x, y: y + r + 14, class: 'mname' }, [p.name]));
     if (p.open) g.append(sv('text', { x, y: y + r + 26, class: 'mstars' }, ['★'.repeat(p.stars) + '☆'.repeat(3 - p.stars)]));
@@ -1666,7 +1685,7 @@ function showMap(back = showHamlet) {
       el('div', { class: 'mapbox' }, [svg]),
       el('div', { class: 'tcard mapcard' }, [
         el('div', { class: 'tchead' }, [
-          pick.open ? el('img', { class: 'oicon mappic', src: `art/pt-${pick.boss}.webp`, alt: '' }) : el('span', { class: 'oicon mappic q', text: '?' }),
+          pick.open ? el('img', { class: 'oicon mappic', src: `art/${placeArt(pick)}.webp`, alt: '' }) : el('span', { class: 'oicon mappic q', text: '?' }),
           el('div', {}, [el('p', { class: 'kick', text: pick.kind === 'season' ? `Season ${pick.i + 1} of 4` : `Stage · off the road after ${pick.after}` }), el('p', { class: 'otitle', text: pick.name })]),
         ]),
         el('p', { class: 'oblurb', text: pick.open ? pick.blurb : pick.kind === 'season' ? 'Reach this season in a year to open it here.' : `Hold ${pick.after} once to open this stage.` }),
@@ -1698,57 +1717,91 @@ function startStage(id, challenge) {
 }
 
 // ---------- heroes ----------
-// Pick the hero for the next run. Their numbers and skills are drafts.
+// Pick the hero in two steps (Eric, 20 Dec): tap a face to look (their theme plays and they speak a
+// line), then commit with the button. A new year starts here with nobody chosen, so the player always
+// picks. Their numbers and skills are drafts.
 let heroPeek = null;
-function showHeroes(back) {
+let heroHeard = null; // the hero whose pick line last played, so a second tap on the same face is quiet
+function heroSpeak(k) {
+  if (heroHeard === k || !voiceOn) { heroHeard = k; return; }
+  heroHeard = k;
+  const key = VOICED.has(pickKey(k)) ? pickKey(k) : barkKey(k, 'move', 0);
+  if (VOICED.has(key)) sound.voice(`voice/${key}.mp3`);
+}
+// Until the pick line is recorded, the hero says (and shows) their first road line instead.
+const heroLine = (k) => (!VOICED.has(pickKey(k)) && BARKS[k] && VOICED.has(barkKey(k, 'move', 0)) ? BARKS[k].move[0] : HERO_PICK[k]);
+const heroTheme = (k) => (sound.TRACKS['hero-' + k] ? 'hero-' + k : 'title');
+// then: given when a new year waits on the pick; it runs once the hero is committed.
+function showHeroes(back, then = null) {
   const fresh = !S.towers.length && !S.wave && !S.season && S.phase === 'prep' && !S.night;
-  const pickHero = (k) => {
-    HERO = k; heroPeek = null; store.set(HERO_KEY, k);
-    if (fresh && S.mode === 'season') S.hero = makeHero(S, k); // a run that hasn't begun takes the new hero now
+  if (heroPeek === null && !then) heroPeek = HERO;
+  const look = heroPeek, lookOpen = look && heroOpen(look);
+  const commit = () => {
+    if (!lookOpen) return;
+    const k = look;
+    HERO = k; store.set(HERO_KEY, k); heroPeek = null; heroHeard = null;
+    if (!then && fresh && S.mode === 'season') S.hero = makeHero(S, k); // a run that hasn't begun takes the new hero now
+    sound.stopVoice();
     // The first time a hero is chosen, their scene plays (Tales replays it).
-    scene('meet-' + k, () => showHeroes(back));
+    scene('meet-' + k, then || back);
   };
+  const peek = (k) => { heroPeek = k; showHeroes(back, then); if (heroOpen(k)) heroSpeak(k); };
   const fact = (label, value, max) => el('div', { class: 'hfact' }, [el('span', { class: 'hfl', text: label }), el('span', { class: 'hfbar' }, [el('span', { style: `width:${Math.min(100, (100 * value) / max)}%` })])]);
   const card = (k) => {
-    const d = HEROES[k], on = HERO === k;
+    if (!k) {
+      return el('div', { class: 'herocard empty' }, [
+        el('div', { class: 'hpic hq', text: '?' }),
+        el('div', { class: 'hbody' }, [el('p', { class: 'kick', text: 'A new year' }), el('p', { class: 'otitle', text: 'Who walks the road with you?' }), el('p', { class: 'oblurb', text: 'Tap a face to meet them. Nobody is chosen until you say so.' })]),
+      ]);
+    }
+    const d = HEROES[k];
     if (!heroOpen(k)) {
       return el('div', { class: 'herocard locked', 'aria-label': `${d.name}: joins once ${SEASONS[HERO_JOINS[k]].name} is held` }, [
         el('img', { class: 'hpic', src: `art/pt-${k}.webp`, alt: '' }),
         el('div', { class: 'hbody' }, [el('p', { class: 'kick', text: d.title }), el('p', { class: 'otitle', text: d.name }), el('p', { class: 'oblurb', text: `Joins you once ${SEASONS[HERO_JOINS[k]].name} is held.` })]),
       ]);
     }
-    return el('button', { class: 'herocard' + (on ? ' on' : ''), 'aria-pressed': String(on), on: () => pickHero(k) }, [
+    return el('div', { class: 'herocard on' }, [
       el('img', { class: 'hpic', src: `art/pt-${k}.webp`, alt: '' }),
       el('div', { class: 'hbody' }, [
         el('p', { class: 'kick', text: d.title }),
         el('p', { class: 'otitle', text: d.name }),
+        el('p', { class: 'hsay', text: `“${heroLine(k)}”` }),
         el('p', { class: 'oblurb', text: d.blurb }),
         fact('Life', d.hp, 210), fact('Strength', d.sheet.str, 10), fact('Agility', d.sheet.agi, 10), fact('Lore', d.sheet.lore, 10),
         el('p', { class: 'hskill' }, [el('b', { text: d.skill.name + ': ' }), el('span', { text: d.skill.blurb + '.' })]),
       ]),
-      ...(on ? [el('span', { class: 'hchosen', text: 'Chosen' })] : []),
+      ...(HERO === k && !then ? [el('span', { class: 'hchosen', text: 'Chosen' })] : []),
     ]);
   };
+  const name = lookOpen ? heroFirst(look) : '';
   overlay.replaceChildren(dialog({
-    cls: 'heropanel', kicker: 'Who stands on the road with you', title: 'Heroes', close: back,
+    cls: 'heropanel', kicker: then ? 'Before the year begins' : 'Who stands on the road with you', title: 'Choose your hero', close: back,
     body: [
-      // A row of faces to pick from, and the chosen hero's card under it: no scrolling, even with five.
+      // A row of faces to pick from, and the one you're looking at under it: no scrolling, even with six.
       el('div', { class: 'heropick' }, HERO_ORDER.map((k) => {
-        const open = heroOpen(k), on = HERO === k;
-        return el('button', { class: 'hpick' + (on ? ' on' : '') + (open ? '' : ' locked'), 'aria-pressed': String(on), 'aria-label': open ? HEROES[k].name : `${HEROES[k].name}: joins once ${SEASONS[HERO_JOINS[k]].name} is held`, on: () => { if (open) pickHero(k); else { heroPeek = k; showHeroes(back); } } }, [
+        const open = heroOpen(k), on = look === k;
+        return el('button', { class: 'hpick' + (on ? ' on' : '') + (open ? '' : ' locked'), 'aria-pressed': String(on), 'aria-label': open ? HEROES[k].name : `${HEROES[k].name}: joins once ${SEASONS[HERO_JOINS[k]].name} is held`, on: () => peek(k) }, [
           el('img', { src: `art/pt-${k}.webp`, alt: '' }),
           el('span', { class: 'hpn', text: heroFirst(k) }),
           ...(open ? [] : [el('span', { class: 'hlock', text: '🔒' })]),
         ]);
       })),
-      el('div', { class: 'herocards' }, [card(heroPeek && !heroOpen(heroPeek) ? heroPeek : HERO)]),
-      el('p', { class: 'small', text: fresh || S.mode !== 'season' ? 'Your choice counts from this run on.' : 'Your choice counts from the next year you begin; this one keeps its hero.' }),
+      el('div', { class: 'herocards' }, [card(look)]),
+      ...(then ? [] : [el('p', { class: 'small', text: fresh || S.mode !== 'season' ? 'Your choice counts from this run on.' : 'Your choice counts from the next year you begin; this one keeps its hero.' })]),
     ],
-    foot: [el('button', { class: 'primary', text: `Go with ${heroFirst(HERO)}`, on: back })],
+    foot: [lookOpen
+      ? el('button', { class: 'primary go', text: then ? `Begin with ${name}` : (HERO === look ? `Go with ${name}` : `Choose ${name}`), on: commit })
+      : el('button', { class: 'primary', disabled: 'true', text: look ? 'Not yet joined' : 'Tap a hero to meet them' })],
   }));
   overlay.hidden = false;
-  // The chosen hero's own theme, where Eric has made one; never over a wave.
-  if (S.phase !== 'wave') sound.music(sound.TRACKS['hero-' + HERO] ? 'hero-' + HERO : 'title');
+  // The hero you're looking at plays their own theme, where Eric has made one; never over a wave.
+  if (S.phase !== 'wave') sound.music(lookOpen ? heroTheme(look) : 'title');
+}
+// A new year always opens on the hero screen with nobody picked.
+function beginYear(back) {
+  heroPeek = null; heroHeard = null;
+  showHeroes(back, restart);
 }
 
 // ---------- the growth tree ----------
@@ -1851,35 +1904,54 @@ function showTalents(back = showHamlet) {
   const rank = (k) => (HAM.talents || {})[k] || 0;
   const above = (k) => Object.keys(TALENTS).find((j) => TALENTS[j].branch === TALENTS[k].branch && TALENTS[j].tier === TALENTS[k].tier - 1);
   const open = (k) => TALENTS[k].tier === 0 || rank(above(k)) > 0;
+  // One branch at a time, as a ladder of big rows with their effects in words, under a row of branch
+  // tabs (Eric, 20 Dec: less cramped, and room for more): a new branch is one more tab.
+  const branch = TALENTS[talPick].branch;
+  const ofBranch = (id) => Object.keys(TALENTS).filter((k) => TALENTS[k].branch === id);
   const node = (k) => {
     const t = TALENTS[k], r = rank(k);
-    const cls = ['tal', t.special ? 'special' : '', r ? 'have' : '', r >= t.max ? 'full' : '', open(k) && !(forkOf(k) && rank(forkOf(k))) ? '' : 'shut', canLearn(HAM, k) ? 'can' : '', talPick === k ? 'on' : ''].filter(Boolean).join(' ');
+    const shut = !(open(k) && !(forkOf(k) && rank(forkOf(k))));
+    const cls = ['tl', t.special ? 'special' : '', r ? 'have' : '', r >= t.max ? 'full' : '', shut ? 'shut' : '', canLearn(HAM, k) ? 'can' : '', talPick === k ? 'on' : ''].filter(Boolean).join(' ');
     return el('button', { class: cls, 'aria-label': `${t.name}, ${r} of ${t.max}`, 'aria-pressed': String(talPick === k), on: () => { talPick = k; showTalents(back); } }, [
-      el('span', { class: 'talpic' }, [el('img', { src: `art/${t.icon}.webp`, alt: '' })]),
-      el('span', { class: 'talpips' }, Array.from({ length: t.max }, (_, i) => el('i', { class: i < r ? 'f' : '' }))),
-      el('span', { class: 'talname', text: t.name }),
+      el('span', { class: 'tlpic' }, [el('img', { src: `art/${t.icon}.webp`, alt: '' })]),
+      el('span', { class: 'tltext' }, [
+        el('span', { class: 'tlname', text: t.name }),
+        el('span', { class: 'tleff', text: cap1(t.blurb(Math.max(1, r))) }),
+        el('span', { class: 'talpips' }, Array.from({ length: t.max }, (_, i) => el('i', { class: i < r ? 'f' : '' }))),
+      ]),
     ]);
   };
+  const tiers = [...new Set(ofBranch(branch).map((k) => TALENTS[k].tier))].sort((x, y) => x - y);
+  const ladder = el('div', { class: 'tladder' }, tiers.map((tier) => {
+    const row = ofBranch(branch).filter((k) => TALENTS[k].tier === tier);
+    const lit = row.some((k) => rank(k));
+    return el('div', { class: 'trung' + (row.length > 1 ? ' fork' : '') + (lit ? ' lit' : '') }, row.length > 1
+      ? [el('p', { class: 'tforkhead', text: 'Pick one' }), el('div', { class: 'tforkpair' }, [node(row[0]), el('span', { class: 'tor', text: 'or' }), node(row[1])])]
+      : [node(row[0])]);
+  }));
+  const tabs = el('div', { class: 'ttabs', role: 'tablist' }, BRANCHES.map((b) => {
+    const ks = ofBranch(b.id), got = ks.reduce((n, k) => n + rank(k), 0), max = ks.reduce((n, k) => n + (forkOf(k) && ks.indexOf(forkOf(k)) < ks.indexOf(k) ? 0 : TALENTS[k].max), 0);
+    const can = ks.some((k) => canLearn(HAM, k));
+    const first = ks.find((k) => TALENTS[k].tier === 0) || ks[0];
+    return el('button', { class: 'ttab' + (b.id === branch ? ' on' : '') + (can ? ' can' : ''), role: 'tab', 'aria-selected': String(b.id === branch), on: () => { talPick = ks.find((k) => canLearn(HAM, k)) || first; showTalents(back); } }, [
+      el('img', { src: `art/${TALENTS[first].icon}.webp`, alt: '' }),
+      el('span', { class: 'ttn', text: b.name }),
+      el('span', { class: 'ttc', text: `${got}/${max}` }),
+    ]);
+  }));
   const t = TALENTS[talPick], r = rank(talPick), can = canLearn(HAM, talPick);
   const taken = forkOf(talPick) && rank(forkOf(talPick)) > 0;
   const why = can ? '' : r >= t.max ? 'Learned in full.' : taken ? `You chose ${TALENTS[forkOf(talPick)].name} on this fork. Take all back to choose again.` : !open(talPick) ? `Learn ${TALENTS[above(talPick)].name} first.` : 'No points left. Runs bring renown, and each level gives a point.';
+  const bInfo = BRANCHES.find((b) => b.id === t.branch);
   overlay.replaceChildren(dialog({
-    cls: 'talentpanel', kicker: 'The hamlet grows', title: 'Talents', close: back,
+    cls: 'talentpanel v41', kicker: 'The hamlet grows', title: 'Talents', close: back,
     body: [
       levelBar(),
+      tabs,
       el('div', { class: 'tmain' }, [
-        el('div', { class: 'talents' }, BRANCHES.map((b) => el('div', { class: 'branch' }, [
-          el('p', { class: 'bname', text: b.name }),
-          // Row by row; a row with two talents is a fork (pick one), drawn side by side with a split line.
-          ...[...new Set(Object.keys(TALENTS).filter((k) => TALENTS[k].branch === b.id).map((k) => TALENTS[k].tier))].sort((x, y) => x - y).flatMap((tier, i) => {
-            const row = Object.keys(TALENTS).filter((k) => TALENTS[k].branch === b.id && TALENTS[k].tier === tier);
-            const lit = row.some((k) => rank(k));
-            const line = i ? [el('span', { class: 'tline' + (lit ? ' lit' : '') + (row.length > 1 ? ' split' : '') })] : [];
-            return [...line, row.length > 1 ? el('div', { class: 'tforkrow' }, [node(row[0]), el('span', { class: 'tor', text: 'or' }), node(row[1])]) : node(row[0])];
-          }),
-        ]))),
+        ladder,
         el('div', { class: 'tcard' }, [
-          el('div', { class: 'tchead' }, [el('img', { class: 'oicon', src: `art/${t.icon}.webp`, alt: '' }), el('div', {}, [el('p', { class: 'kick', text: `${BRANCHES.find((b) => b.id === t.branch).name}${t.special ? ' · special' : ''} · ${r} of ${t.max}` }), el('p', { class: 'otitle', text: t.name })])]),
+          el('div', { class: 'tchead' }, [el('span', { class: 'tlpic big' + (t.special ? ' special' : '') }, [el('img', { src: `art/${t.icon}.webp`, alt: '' })]), el('div', {}, [el('p', { class: 'kick', text: `${bInfo.name}${t.special ? ' · special' : ''} · ${r} of ${t.max}` }), el('p', { class: 'otitle', text: t.name })])]),
           el('p', { class: 'oblurb', text: r ? `Now: ${t.blurb(r)}.${r < t.max ? ` Next: ${t.blurb(r + 1)}.` : ''}` : `${t.blurb(1)}.` }),
           ...(why ? [el('p', { class: 'ohint', text: why })] : []),
         ]),
@@ -1913,7 +1985,7 @@ function showTitle() {
     el('div', { class: 'titlemenu' }, [
       snap
         ? el('button', { class: 'big', text: 'Carry on', 'data-sub': runLabel(snap), on: () => carryOn(snap) })
-        : el('button', { class: 'big', text: 'Begin', 'data-sub': `Greenrise · ${DIFFS[chosenDiff()].name} · ${HEROES[HERO].name.split(' ')[0]}`, on: () => { logRunStart(); scene('greenrise', () => { overlay.hidden = true; renderSheet(); persist(); }); } }),
+        : el('button', { class: 'big', text: 'Begin', 'data-sub': `Greenrise · ${DIFFS[chosenDiff()].name}`, on: () => beginYear(showTitle) }),
       el('div', { class: 'ttiles' }, [
         ...(MODE === 'season' ? [tile('hs-cottage2', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
         tile(`pt-${HERO}`, 'Hero', () => showHeroes(showTitle)),
@@ -1945,7 +2017,7 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
   'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
   'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
-  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile']) {
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
   if (typeof Image === 'undefined') break;
   const img = new Image();
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
@@ -2069,6 +2141,54 @@ function drawBackground() {
 
 // The road as a worn dirt track: a soft verge, a dark edge, the dirt itself with two wheel
 // ruts, a lighter crown, and small stones and grass tufts along its sides.
+// A seamless tile of packed earth: soft blotches, fine grit and small pebbles, in the browns of
+// Boneyard Harvest's road picture. Made once (512 px), then laid one tile pixel to one screen pixel.
+let dirtTex = null, dirtUrl = '';
+// The same dirt as a small picture, for the hamlet's paths.
+function dirtURL() {
+  if (dirtUrl) return dirtUrl;
+  const t = dirtTexture();
+  try { dirtUrl = t && t.toDataURL ? t.toDataURL('image/jpeg', 0.85) : 'art/hs-road.webp'; } catch { dirtUrl = 'art/hs-road.webp'; }
+  return dirtUrl;
+}
+function dirtTexture() {
+  if (dirtTex !== null) return dirtTex || null;
+  dirtTex = false;
+  if (typeof document === 'undefined' || !document.createElement) return null;
+  const N = 512, cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext && cv.getContext('2d');
+  if (!g || !g.createImageData) return null;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // value noise that wraps at the tile's edge, so the tiles meet without a seam
+  const layer = (cells) => { const v = Array.from({ length: cells * cells }, rnd); return (x, y) => {
+    const fx = (x / N) * cells, fy = (y / N) * cells, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+    const at = (i, j) => v[((j % cells) + cells) % cells * cells + (((i % cells) + cells) % cells)];
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    return (at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy;
+  }; };
+  const big = layer(4), mid = layer(12), fine = layer(48);
+  const img = g.createImageData(N, N), d = img && img.data;
+  if (!d) return null;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const n = 0.5 * big(x, y) + 0.3 * mid(x, y) + 0.2 * fine(x, y), grit = (rnd() - 0.5) * 22;
+    const k = (n - 0.5) * 60 + grit, i = (y * N + x) * 4;
+    d[i] = 150 + k; d[i + 1] = 116 + k * 0.92; d[i + 2] = 82 + k * 0.8; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  // pebbles: a dark underside, a lit top, some wrapped across the edges
+  for (let p = 0; p < 260; p++) {
+    const x = rnd() * N, y = rnd() * N, r = 1.2 + rnd() * rnd() * 5, tone = 150 + rnd() * 60;
+    for (const [ox, oy] of [[0, 0], [N, 0], [-N, 0], [0, N], [0, -N]]) {
+      g.fillStyle = 'rgba(40,28,16,0.45)'; g.beginPath(); g.ellipse(x + ox + 0.6, y + oy + 0.9, r * 1.15, r * 0.8, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = `rgb(${tone},${tone * 0.9 | 0},${tone * 0.76 | 0})`; g.beginPath(); g.ellipse(x + ox, y + oy, r, r * 0.7, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(255,245,225,0.35)'; g.beginPath(); g.ellipse(x + ox - r * 0.3, y + oy - r * 0.3, r * 0.45, r * 0.3, 0, 0, Math.PI * 2); g.fill();
+    }
+  }
+  dirtTex = cv;
+  return cv;
+}
 function drawRoad(g) {
   const pts = roadPoints();
   if (pts.length < 2) return;
@@ -2080,7 +2200,16 @@ function drawRoad(g) {
     g.restore();
   };
   let dirt = C.road;
-  if (ready('hs-road') && g.createPattern) {
+  // The dirt is drawn in code at the screen's own pixel size, so it stays sharp at any zoom (Eric,
+  // 20 Dec: the old 128-pixel picture was stretched several times over and looked blurry).
+  const tex = dirtTexture();
+  if (tex && g.createPattern) {
+    const pat = g.createPattern(tex, 'repeat');
+    if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') {
+      pat.setTransform(new DOMMatrix().scale(1 / (scale * dpr)).rotate(17));
+      dirt = pat;
+    }
+  } else if (ready('hs-road') && g.createPattern) {
     const pat = g.createPattern(ART['hs-road'], 'repeat');
     if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') {
       pat.setTransform(new DOMMatrix().scale(110 / ART['hs-road'].naturalWidth).rotate(17));
@@ -2432,9 +2561,13 @@ function drawCameo() {
     ctx.save();
     ctx.globalAlpha = Math.max(0, a);
     ctx.translate(c.x, c.y + 6);
-    ctx.scale(1.15, 1.15);
-    ctx.strokeStyle = 'rgba(240,196,90,0.85)'; ctx.lineWidth = 1.4; ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.ellipse(0, 0, 11, 3.6, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    ctx.scale(1.5, 1.5);
+    // A warm glow under and behind them, so a cameo reads at a glance among the foes.
+    const pulse = 0.75 + 0.25 * Math.sin(c.t * 5);
+    const gl = ctx.createRadialGradient ? ctx.createRadialGradient(0, -14, 2, 0, -14, 30) : null;
+    if (gl) { gl.addColorStop(0, `rgba(255,214,120,${0.45 * pulse})`); gl.addColorStop(1, 'rgba(255,214,120,0)'); ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, -14, 30, 0, Math.PI * 2); ctx.fill(); }
+    ctx.strokeStyle = `rgba(240,196,90,${0.95 * pulse})`; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(0, 0, 13, 4.2, 0, 0, Math.PI * 2); ctx.stroke();
     drawFigure(c.kind, c.struck && c.t < CAMEO.strikeAt + 0.4 ? Math.sin(c.t * 12) : 0, 0, { loosed: c.t > CAMEO.strikeAt && c.t < CAMEO.strikeAt + 0.3 ? 1 : 0, skillUntil: 0, swing: 0 });
     ctx.restore();
   });
@@ -2457,6 +2590,42 @@ function drawBark(tx) {
     ctx.restore();
   });
 }
+// A cameo's card: the hero's portrait, large, sliding in at the side of the field, with what they
+// said and then what they did (Eric, 20 Dec: people love these characters and want to see them).
+const cameoEl = document.getElementById('cameocard');
+let cameoUntil = -1, cameoOut = false, cameoKind = '';
+function showCameoCard(kind, line) {
+  if (!cameoEl) return;
+  const d = HEROES[kind];
+  cameoEl.replaceChildren(
+    el('div', { class: 'ccpic' }, [el('img', { src: `art/pt-${kind}.webp`, alt: '' })]),
+    el('div', { class: 'ccbody' }, [
+      el('p', { class: 'cckick', text: 'Here to help' }),
+      el('p', { class: 'ccname', text: d.name }),
+      el('p', { class: 'ccsay', text: `“${line}”` }),
+      el('p', { class: 'ccdeed', text: `${d.skill.name}…` }),
+    ]),
+  );
+  cameoKind = kind; cameoOut = false;
+  cameoEl.className = 'in ' + kind;
+  cameoEl.hidden = false;
+  cameoUntil = S.time + CAMEO.stay + 1.2;
+}
+function cameoDeed(e) {
+  if (!cameoEl || cameoEl.hidden) return;
+  const d = cameoEl.querySelector && cameoEl.querySelector('.ccdeed');
+  if (!d) return;
+  const what = e.stun && e.slow ? ', stunned and slowed the rest' : e.stun ? ', stunned the rest' : e.slow ? ', slowed the rest' : '';
+  d.textContent = !e.hits ? `${HEROES[e.kind].skill.name}: the road was clear.`
+    : `${HEROES[e.kind].skill.name}: struck ${e.hits} ${e.hits === 1 ? 'foe' : 'foes'}${e.felled ? `, felled ${e.felled}` : ''}${e.felled < e.hits ? what : ''}.`;
+  cameoEl.className = 'in struck ' + cameoKind;
+}
+function tickCameoCard() {
+  if (!cameoEl || cameoEl.hidden) return;
+  const left = cameoUntil - S.time;
+  if (left <= 0 || S.phase !== 'wave') { cameoEl.hidden = true; cameoEl.className = ''; return; }
+  if (left < 0.6 && !cameoOut) { cameoOut = true; cameoEl.className = 'out ' + cameoKind; }
+}
 // Heroes speak now and then: when moved, on their skill, when they fall. Not every move, so it stays fresh.
 const barkTurn = {};
 let lastBark = -99;
@@ -2464,10 +2633,14 @@ const midTried = {}; // the halfway scenes already offered this session
 const laterBarks = []; // lines that wait a beat: a hero's answer to a cameo, a word as a boss arrives
 function barkFrom(events) {
   for (const e of events) {
+    if (e.type === 'cameostrike') cameoDeed(e);
     if (e.type === 'cameo' && S.cameo && CAMEOS[e.kind]) {
       const lines = CAMEOS[e.kind], i = (barkTurn['cameo' + e.kind] = ((barkTurn['cameo' + e.kind] ?? -1) + 1) % lines.length);
-      S.texts = S.texts.filter((t) => !t.bark);
-      S.texts.push({ x: S.cameo.x, y: S.cameo.y, text: lines[i], t: 0, life: 2.4, bark: true, cameo: true });
+      // The cameo's words go on their card at the side, with a big portrait, not in a small bubble.
+      showCameoCard(e.kind, lines[i]);
+      S.fx.push({ type: 'arrive', x: S.cameo.x, y: S.cameo.y, t: 0, life: 1.1 });
+      // Their own theme, for a few seconds over a lowered wave track (the wave music carries on).
+      sound.sting('hero-' + e.kind, 6500);
       const key = cameoKey(e.kind, i);
       if (voiceOn && VOICED.has(key) && !sound.speaking()) sound.voice(`voice/${key}.mp3`);
       // The hero you chose answers, a beat later.
@@ -2954,6 +3127,8 @@ function drawBossBar() {
 }
 
 function render() {
+  tickCameoCard();
+  if (!tipBox.hidden && (render.tipN = ((render.tipN || 0) + 1) % 15) === 0) placeTip();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -3070,7 +3245,22 @@ function render() {
       ctx.fillStyle = `rgba(224,138,58,${1 - k})`;
       ctx.beginPath(); ctx.arc(f.x, f.y, 10 + 30 * k, 0, Math.PI * 2); ctx.fill();
     } else if (f.type === 'emberfall') drawEmberfall(f);
-    else if (f.type === 'volley') {
+    else if (f.type === 'arrive') {
+      // A cameo arrives: a column of warm light and a ring opening on the road.
+      const q = f.t / (f.life || 1), a = Math.max(0, 1 - q);
+      upright(f.x, f.y, () => {
+        const g = ctx.createLinearGradient ? ctx.createLinearGradient(0, f.y - 90, 0, f.y) : null;
+        if (g) { g.addColorStop(0, 'rgba(255,230,160,0)'); g.addColorStop(1, `rgba(255,220,140,${0.55 * a})`); ctx.fillStyle = g; ctx.fillRect(f.x - 10 - 6 * q, f.y - 90, 20 + 12 * q, 90); }
+      });
+      ctx.strokeStyle = `rgba(244,200,96,${a})`; ctx.lineWidth = 3 * a + 1;
+      ctx.beginPath(); ctx.ellipse(f.x, f.y + 6, 10 + 40 * q, (10 + 40 * q) * 0.45, 0, 0, Math.PI * 2); ctx.stroke();
+    } else if (f.type === 'icon') {
+      // A painted badge that rises and fades where something happened (the Wren's cannon, a cameo).
+      const q = f.t / (f.life || 1), a = Math.min(1, f.t / 0.15, (1 - q) / 0.35), w = 30 * (1 + 0.25 * Math.min(1, f.t / 0.2));
+      ctx.save(); ctx.globalAlpha = Math.max(0, a);
+      upright(f.x, f.y - 14 * q, () => sprite(f.art, f.x, f.y - 14 * q + w / 2, w));
+      ctx.restore();
+    } else if (f.type === 'volley') {
       ctx.strokeStyle = `rgba(230,220,180,${0.9 * (1 - k)})`; ctx.lineWidth = 1.3;
       for (let i = 0; i < 14; i++) {
         const a = i * 2.4, r = f.r * (0.15 + 0.85 * ((i * 37) % 100) / 100);
@@ -3258,6 +3448,21 @@ function drawEmberfall(f) {
 // ---------- the wave plaque at the gate ----------
 // What comes next, as small pictures beside the gate. Tapping it sends the wave, or calls the
 // next one early while the last stragglers walk (paid by the time it saves).
+// A foe's face in a small round badge: a boss by its portrait, any other foe by its whole figure,
+// scaled to fit and centred in the circle (the plaque, 20 Dec: the figures sat low and spilled out).
+function foeBadge(type, cx, cy, r) {
+  const pt = `pt-${type}`;
+  if (ENEMIES[type].boss && ready(pt)) { const im = ART[pt]; const s2 = (2 * r) / Math.min(im.naturalWidth, im.naturalHeight); ctx.drawImage(im, cx - (im.naturalWidth * s2) / 2, cy - (im.naturalHeight * s2) / 2, im.naturalWidth * s2, im.naturalHeight * s2); return; }
+  const f = FIG[type];
+  if (f && ready(f[0])) {
+    const im = ART[f[0]], fit = (2 * r * 0.86) / Math.max(im.naturalWidth, im.naturalHeight);
+    const w = im.naturalWidth * fit, h = im.naturalHeight * fit;
+    ctx.drawImage(im, cx - w / 2, cy - h / 2, w, h);
+    return;
+  }
+  ctx.translate(cx, cy + 4); ctx.scale(0.7, 0.7);
+  drawEnemy({ type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0 }, 0);
+}
 function plaqueWave() {
   if (!overlay.hidden || paused && S.phase === 'wave') return null;
   if (S.phase === 'prep' && !selected) return { i: S.wave, label: 'Tap to send' };
@@ -3333,11 +3538,14 @@ function paintPlaque(p) {
     const boss = ENEMIES[g.type].boss;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+    ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2);
     ctx.fillStyle = boss ? 'rgba(150,50,36,0.7)' : 'rgba(239,228,204,0.16)'; ctx.fill(); ctx.clip();
-    const k = boss ? 0.55 : 0.8;
-    ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * cx, dpr * (cy + (boss ? 6 : 4)));
-    drawEnemy({ type: g.type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0 }, 0);
+    foeBadge(g.type, cx, cy, 15);
+    ctx.restore();
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.strokeStyle = boss ? 'rgba(230,120,90,0.9)' : 'rgba(224,176,74,0.55)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#f4ead6'; ctx.font = 'bold 12px Nunito, sans-serif';
@@ -3406,7 +3614,7 @@ function checkFoes() {
     store.set(HAMLET_KEY, HAM);
     if (ENEMIES[e.type].boss || !foeEl) continue; // bosses have their own card
     foeEl.replaceChildren(el('button', { class: 'foetoast', on: () => openFoe(e.type) }, [
-      portrait(e.type, 44),
+      portrait(e.type, 64),
       el('span', { class: 'otext' }, [el('span', { class: 'kick', text: 'New foe' }), el('span', { class: 'oname', text: foeName(e.type) }), el('span', { class: 'oblurb', text: 'Tap to read' })]),
     ]));
     foeEl.hidden = false;
@@ -3417,7 +3625,7 @@ function checkFoes() {
 function foeEntry(type) {
   const met = !!HAM.seen[type];
   return el('div', { class: 'foe' + (met ? '' : ' unmet') }, [
-    met ? portrait(type, 56) : el('span', { class: 'foepic q', text: '?' }),
+    met ? portrait(type, 76) : el('span', { class: 'foepic q', text: '?' }),
     el('span', { class: 'otext' }, met ? [
       el('span', { class: 'oname', text: foeName(type) }),
       el('span', { class: 'oblurb', text: FOES[type].line }),
@@ -3530,3 +3738,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try { navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch { /* not allowed here */ }
 }
 
+
+// For checks in a test browser only (?debug in the address): a look at the running game.
+try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet }; } catch { /* not a browser */ }
