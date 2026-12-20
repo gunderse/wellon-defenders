@@ -53,10 +53,20 @@ const heroFirst = (k = S.hero ? S.hero.kind : HERO) => (HEROES[k].name.startsWit
 const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 // The first two heroes stand with you from the start; the others join once a season is held (drafts).
 const HERO_JOINS = { simonus: 0, pike: 1, fox: 2, eryss: 3 };
-const heroOpen = (k) => HERO_JOINS[k] === undefined || ((HAM.stars || [])[HERO_JOINS[k]] || 0) > 0;
+// Playtest (Eric, 20 Dec): a switch in Settings opens every hero, tower, map place and tale at once,
+// without touching saved progress.
+const PLAYTEST_KEY = 'dtr-playtest';
+let PLAYTEST = store.get(PLAYTEST_KEY) === true;
+const unlockAll = () => ({ ballista: true, forge: true, cairn: true, lamp: true, garrison: true });
+function perksNow() {
+  const p = perks(HAM);
+  if (PLAYTEST) Object.assign(p, unlockAll());
+  return p;
+}
+const heroOpen = (k) => PLAYTEST || HERO_JOINS[k] === undefined || ((HAM.stars || [])[HERO_JOINS[k]] || 0) > 0;
 if (!heroOpen(HERO)) HERO = 'erwin';
 const chosenDiff = () => (DIFFS[store.get(DIFF_KEY)] ? store.get(DIFF_KEY) : 'steady');
-let S = newGame({ mode: MODE, perks: perks(HAM), diff: chosenDiff(), hero: HERO });
+let S = newGame({ mode: MODE, perks: perksNow(), diff: chosenDiff(), hero: HERO });
 let selected = null; // { cell: [c, r] } for an empty square, { tower } for a built one
 let painting = false; // finger held down while laying road
 let paused = false;
@@ -144,12 +154,14 @@ const TIP_TEXT = {
   early: 'The whole wave is out on the road. You can call the next one now for extra crowns.',
   guide: 'If you forget what a tower does, tap the guidebook at the top: it lists them all.',
   hero: 'Your hero holds the road beside the towers. Tap the hero, then the road, to move them. Their skill is the button under their face.',
+  power: 'A tower at its third level has a power of its own, and it waits for you. When a gold spark shows on the tower, tap the tower, then the power on the left of its ring. It needs a while before it can be used again.',
   night: 'The Long Night has no end. Each night is harder, and each closes with a boss come back stronger. Hold as long as you can.',
 };
 function wantTip() {
   if (TIPS.off || !overlay.hidden || S.mode !== 'season' || coachOn()) return null;
   const want = (k) => (!TIPS.seen[k] ? k : null);
   if (S.night && S.phase === 'prep') return want('night');
+  if (S.phase === 'wave' && S.towers.some((t) => abilityReady(S, t))) { const k = want('power'); if (k) return k; }
   if (S.phase === 'prep' && !S.towers.length) return want('build');
   if (S.phase === 'prep' && S.wave === 0 && S.season === 0 && S.towers.length) return want('send');
   if (S.hero && S.phase === 'prep' && S.wave === 1 && S.season === 0) return want('hero');
@@ -1018,9 +1030,10 @@ function countUp() {
 // Talent points come when a season is held, so the season's end offers them right there:
 // what's learned now counts from the next season on (the run's talents are read again).
 function seasonTalents() {
-  showTalents(() => { S.tal = { ...(perks(HAM).tal || {}) }; persist(); showSeasonEnd(true); });
+  showTalents(() => { S.tal = { ...(perksNow().tal || {}) }; persist(); showSeasonEnd(true); });
 }
 function showSeasonEnd(back = false) {
+  if (sound.hasMusic()) sound.music(heroTheme(HERO)); // the hero you chose, over the season's recap
   const held = seasonOf(S);
   const pts = pointsOf(HAM);
   const next = SEASONS[S.season + 1];
@@ -1120,7 +1133,7 @@ function showEnd() {
 
 // A new run, with what the hamlet gives. Any saved run is dropped.
 function restart() {
-  S = newGame({ mode: MODE, perks: perks(HAM), diff: chosenDiff(), hero: HERO });
+  S = newGame({ mode: MODE, perks: perksNow(), diff: chosenDiff(), hero: HERO });
   logRunStart();
   store.set(RUN_KEY, null);
   lastSave = '';
@@ -1172,25 +1185,39 @@ let hamPick = null;
 const HAM_BG = () => `<svg class="hbg" viewBox="0 0 ${HW} ${HH}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
 <linearGradient id="hsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9b77a"/><stop offset=".55" stop-color="#f3d9a8"/><stop offset="1" stop-color="#e9dcb8"/></linearGradient>
 <linearGradient id="hgr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f8a42"/><stop offset="1" stop-color="#4f6a2e"/></linearGradient>
+<linearGradient id="hhaze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d9a8" stop-opacity="0"/><stop offset="1" stop-color="#f3e2bf" stop-opacity=".55"/></linearGradient>
+<linearGradient id="hwater" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3f7487"/><stop offset=".5" stop-color="#7fb9cc"/><stop offset="1" stop-color="#3f7487"/></linearGradient>
 <radialGradient id="hglow" cx=".5" cy=".62" r=".6"><stop offset="0" stop-color="#ffe2a0" stop-opacity=".35"/><stop offset="1" stop-color="#ffe2a0" stop-opacity="0"/></radialGradient>
 <radialGradient id="hvig" cx=".5" cy=".55" r=".75"><stop offset=".6" stop-color="#1a120a" stop-opacity="0"/><stop offset="1" stop-color="#1a120a" stop-opacity=".45"/></radialGradient>
 <pattern id="hgrass" patternUnits="userSpaceOnUse" width="90" height="90"><image href="art/gr-spring.webp" width="90" height="90"/></pattern>
 <pattern id="hdirt" patternUnits="userSpaceOnUse" width="64" height="64"><image href="${dirtURL()}" width="64" height="64"/></pattern></defs>
 <rect width="${HW}" height="${HH}" fill="url(#hsky)"/>
-<circle cx="292" cy="30" r="15" fill="#fff1c4" opacity=".9"/>
-<path d="M0 58 Q60 30 120 50 T240 40 T360 52 V90 H0Z" fill="#9aa56c" opacity=".8"/>
-<path d="M0 72 Q80 52 160 68 T300 60 T360 70 V100 H0Z" fill="#7f9452"/>
+<circle cx="292" cy="30" r="22" fill="#fff6d8" opacity=".35"/><circle cx="292" cy="30" r="13" fill="#fff1c4" opacity=".95"/>
+<g fill="#fbeccb" opacity=".7"><ellipse cx="70" cy="22" rx="34" ry="5"/><ellipse cx="92" cy="18" rx="20" ry="5"/><ellipse cx="210" cy="30" rx="40" ry="4"/><ellipse cx="236" cy="26" rx="18" ry="4"/></g>
+<path d="M0 54 L22 40 L40 48 L66 28 L92 46 L118 36 L150 50 L176 30 L206 44 L232 24 L262 42 L290 34 L318 46 L340 32 L360 42 V80 H0Z" fill="#a9a4a0" opacity=".55"/>
+<path d="M66 28 L74 34 L70 36 L80 38 L92 46 M232 24 L240 31 L236 33 L246 36" stroke="#f4efe6" stroke-width="1.4" fill="none" opacity=".7"/>
+<path d="M0 64 Q40 46 84 58 T170 52 T250 58 T360 50 V90 H0Z" fill="#8f9c74" opacity=".8"/>
+<rect y="40" width="${HW}" height="40" fill="url(#hhaze)"/>
+<path d="M0 74 Q70 60 150 72 T290 66 T360 72 V100 H0Z" fill="#6f8648"/>
 <rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgr)"/>
 <rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgrass)" opacity=".92"/>
 <rect width="${HW}" height="${HH}" fill="url(#hglow)"/>
-<path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#3f6470" stroke-width="13" fill="none" opacity=".55"/>
-<path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#8cc3d6" stroke-width="9" fill="none"/>
-<path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#d9eef5" stroke-width="2" fill="none" stroke-dasharray="5 11" opacity=".8"/>
-<g fill="none" stroke-linecap="round"><path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#7a5c38" stroke-width="15" opacity=".55"/>
-<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="url(#hdirt)" stroke-width="12"/></g>
+<g class="hriver">
+<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#5b4a2e" stroke-width="22" fill="none" opacity=".45" stroke-linecap="round"/>
+<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#7d8f5a" stroke-width="18" fill="none" opacity=".6" stroke-linecap="round"/>
+<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="url(#hwater)" stroke-width="13" fill="none" stroke-linecap="round"/>
+<path d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#2e5361" stroke-width="13" fill="none" opacity=".25" stroke-dasharray="1 3" />
+<path class="flow" d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#e6f6fb" stroke-width="1.6" fill="none" stroke-dasharray="3 14" opacity=".85" transform="translate(-2.5 0)"/>
+<path class="flow f2" d="M346 78 C322 96 336 128 314 150 S330 196 302 ${HH}" stroke="#cfeaf3" stroke-width="1.2" fill="none" stroke-dasharray="6 19" opacity=".7" transform="translate(3 0)"/>
+<g fill="#8a8478" stroke="#4f4a40" stroke-width=".6"><ellipse cx="333" cy="104" rx="3.2" ry="2"/><ellipse cx="322" cy="170" rx="2.6" ry="1.7"/><ellipse cx="327" cy="198" rx="3.6" ry="2.2"/><ellipse cx="305" cy="128" rx="2.4" ry="1.5"/><ellipse cx="341" cy="90" rx="2" ry="1.3"/></g>
+<g stroke="#3d5a2a" stroke-width="1" stroke-linecap="round"><path d="M300 120 l-2 -6 M302 121 l1 -7 M304 120 l3 -5"/><path d="M330 214 l-2 -6 M332 215 l1 -7 M334 214 l3 -5"/><path d="M337 140 l-2 -6 M339 141 l1 -7"/></g>
+</g>
+<g class="hbridge" transform="translate(313 148) rotate(-12)"><rect x="-13" y="-5" width="26" height="10" rx="1.5" fill="#8a6238" stroke="#4a3018" stroke-width=".8"/><path d="M-9 -5 V5 M-4 -5 V5 M1 -5 V5 M6 -5 V5 M11 -5 V5" stroke="#5e3f20" stroke-width=".7"/><path d="M-13 -5 H13 M-13 5 H13" stroke="#3a2512" stroke-width="1.4"/></g>
+<g fill="none" stroke-linecap="round"><path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 302 147 M180 150 C176 130 182 112 180 92" stroke="#7a5c38" stroke-width="15" opacity=".55"/>
+<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 302 147 M180 150 C176 130 182 112 180 92" stroke="url(#hdirt)" stroke-width="12"/></g>
 <rect width="${HW}" height="${HH}" fill="url(#hvig)"/>
 </svg>`;
-function hamletScene() {
+function hamletScene(full = false) {
   const scene = el('div', { class: 'hscene' });
   scene.innerHTML = HAM_BG();
   const pic = (name, x, y, w, cls = '') => el('img', { class: 'hpic ' + cls, src: `art/${name}.webp`, alt: '', style: pct(x, y, w) });
@@ -1219,7 +1246,21 @@ function hamletScene() {
       on: () => { hamPick = k; showHamlet(); },
     }, kids));
   }
+  if (!full) scene.append(el('button', { class: 'hzoom', 'aria-label': 'See the hamlet full screen', text: '\u2922', on: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); showHamletView(); } }));
   return scene;
+}
+// The hamlet scene alone, as big as the screen allows; a phone held upright shows it on its side.
+function showHamletView() {
+  const old = document.getElementById('hview'); if (old) old.remove();
+  const port = window.innerHeight > window.innerWidth * 1.15;
+  const v = el('div', { id: 'hview', class: port ? 'port' : '' });
+  const close = () => { v.remove(); removeEventListener('keydown', esc); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  addEventListener('keydown', esc);
+  const sc = hamletScene(true);
+  sc.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.lot')) setTimeout(close, 0); }, true);
+  v.append(sc, el('button', { class: 'dclose hclose', 'aria-label': 'Close', text: '\u00D7', on: close }));
+  document.body.append(v);
 }
 // The card for the lot that was tapped: what it does now, what the next level adds, and its price.
 function hamletCard(k) {
@@ -1278,9 +1319,9 @@ function showReplayCard(i) {
   ]));
   overlay.hidden = false;
 }
-const START_CROWNS = () => newGame({ mode: 'season', perks: perks(HAM), diff: chosenDiff(), hero: HERO }).crowns;
+const START_CROWNS = () => newGame({ mode: 'season', perks: perksNow(), diff: chosenDiff(), hero: HERO }).crowns;
 function startReplay(i, challenge) {
-  S = newReplay(i, { perks: perks(HAM), diff: chosenDiff(), hero: HERO, challenge });
+  S = newReplay(i, { perks: perksNow(), diff: chosenDiff(), hero: HERO, challenge });
   logRunStart();
   store.set(RUN_KEY, null);
   lastSave = '';
@@ -1447,6 +1488,7 @@ function showSettings(back) {
           ]),
         ]),
         group('Playtest', [
+          sw('Unlock everything', 'Every hero, tower, map place and tale, for testing. Your saved progress stays as it is.', PLAYTEST, () => { PLAYTEST = !PLAYTEST; store.set(PLAYTEST_KEY, PLAYTEST); if (!S.towers.length && !S.wave && !S.season) S.unlocked = { ...S.unlocked, ...unlockAll() }; }),
           el('button', { class: 'srow', on: () => copyLog(back) }, [
             el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Copy playtest log' }), el('span', { class: 'ssub', text: 'Every wave of your recent runs, to paste to Claude' })]),
             el('span', { class: 'chev', text: logCopied ? 'Copied' : '›' }),
@@ -1602,7 +1644,7 @@ function showTales(back = showHamlet) {
   overlay.replaceChildren(dialog({
     cls: 'talespanel', kicker: 'Told by the hearth', title: 'Tales', close: back,
     body: [el('div', { class: 'tales' }, TALE_ORDER.map((id) => {
-      const sc = SCENES[id], seen = taleSeen(id);
+      const sc = SCENES[id], seen = PLAYTEST || taleSeen(id);
       return el(seen ? 'button' : 'div', { class: 'tale' + (seen ? '' : ' locked'), ...(seen ? { on: () => scene(id, showTales, true) } : {}) }, [
         el('span', { class: 'tpic look-' + sc.look, ...(STAGE_ART[id] && seen ? { style: `background:url(art/${STAGE_ART[id]}.webp) center/cover` } : {}) }),
         el('span', { class: 'otext' }, [el('span', { class: 'kick', text: sc.kicker }), el('span', { class: 'oname', text: seen ? sc.title : 'Not yet told' })]),
@@ -1682,8 +1724,8 @@ function mapPlaces() {
   const far = HAM.best ? HAM.best.season + (HAM.best.won ? 1 : 0) : 0;
   const out = [];
   SEASONS.forEach((sn, i) => {
-    out.push({ id: `s${i}`, kind: 'season', i, name: sn.name, boss: SEASON_BOSS[i], open: i <= far || stars[i] > 0, stars: stars[i] || 0, blurb: SEASON_BLURB[i] });
-    for (const st of STAGE_ORDER.filter((k) => STAGES[k].after === i)) out.push({ id: st, kind: 'stage', i, name: STAGES[st].name, boss: STAGES[st].boss, open: stars[i] > 0, stars: (HAM.stageStars || {})[st] || 0, blurb: STAGES[st].blurb, rule: STAGES[st].rule, after: SEASONS[i].name });
+    out.push({ id: `s${i}`, kind: 'season', i, name: sn.name, boss: SEASON_BOSS[i], open: PLAYTEST || i <= far || stars[i] > 0, stars: stars[i] || 0, blurb: SEASON_BLURB[i] });
+    for (const st of STAGE_ORDER.filter((k) => STAGES[k].after === i)) out.push({ id: st, kind: 'stage', i, name: STAGES[st].name, boss: STAGES[st].boss, stars: (HAM.stageStars || {})[st] || 0, blurb: STAGES[st].blurb, rule: STAGES[st].rule, after: SEASONS[i].name, open: PLAYTEST || stars[i] > 0 });
   });
   return out;
 }
@@ -1754,7 +1796,7 @@ function showMap(back = showHamlet) {
   overlay.hidden = false;
 }
 function startStage(id, challenge) {
-  S = newStage(id, { perks: perks(HAM), diff: chosenDiff(), hero: challenge === 'iron' ? undefined : HERO, challenge });
+  S = newStage(id, { perks: perksNow(), diff: chosenDiff(), hero: challenge === 'iron' ? undefined : HERO, challenge });
   logRunStart();
   store.set(RUN_KEY, null);
   lastSave = '';
@@ -2092,7 +2134,7 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
   'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
   'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
-  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gd-spring', 'gd-summer', 'gd-autumn', 'gd-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gdx-spring', 'gdx-summer', 'gdx-autumn', 'gdx-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
   if (typeof Image === 'undefined') break;
   const img = new Image();
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
@@ -2100,10 +2142,33 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   ART[n] = img;
 }
 const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
+// Pictures much bigger than the size they're drawn at come out soft or grainy, mostly on
+// phones (Safari scales in one step). So each picture is halved in steps, once, down to near
+// the pixels it fills on this screen, and that smaller copy is what gets drawn.
+const MIPS = new Map();
+function mip(n, img, px) {
+  const nw = img.naturalWidth || img.width;
+  if (!nw || px <= 0 || nw < px * 1.6) return img;
+  const want = Math.max(16, Math.ceil(px / 16) * 16), key = n + '@' + want;
+  let c = MIPS.get(key);
+  if (c !== undefined) return c || img;
+  try {
+    let src = img, w = nw, h = img.naturalHeight || img.height;
+    while (w / 2 >= want) {
+      const t = document.createElement('canvas'); t.width = Math.round(w / 2); t.height = Math.round(h / 2);
+      const g = t.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(src, 0, 0, t.width, t.height); src = t; w = t.width; h = t.height;
+    }
+    c = src === img ? null : src;
+  } catch { c = null; }
+  if (MIPS.size > 600) MIPS.clear();
+  MIPS.set(key, c);
+  return c || img;
+}
 function sprite(n, x, y, w, flip = false) {
   if (!ready(n)) return false;
-  const img = ART[n];
-  const h = w * img.naturalHeight / img.naturalWidth;
+  const img0 = ART[n], img = mip(n, img0, w * dpr * scale);
+  const h = w * img0.naturalHeight / img0.naturalWidth;
   const fx = typeof flip === 'number' ? flip : flip ? -1 : 1;
   if (fx !== 1) { ctx.save(); ctx.translate(x, 0); ctx.scale(fx, 1); ctx.drawImage(img, -w / 2, y - h, w, h); ctx.restore(); }
   else ctx.drawImage(img, x - w / 2, y - h, w, h); // x is the centre, y the feet
@@ -2220,7 +2285,7 @@ function drawBackground() {
 // A seamless tile of packed earth: soft blotches, fine grit and small pebbles, in the browns of
 // Boneyard Harvest's road picture. Made once (512 px), then laid one tile pixel to one screen pixel.
 // The painted road ground by season (sheet 12): its grooves lean about 27 degrees up from level.
-const GROUND = ['gd-spring', 'gd-summer', 'gd-autumn', 'gd-winter'], GROOVE = 27, GROUND_W = 66;
+const GROUND = ['gdx-spring', 'gdx-summer', 'gdx-autumn', 'gdx-winter'], ROAD_W = 22.5;
 let dirtTex = null, dirtUrl = '';
 // The same dirt as a small picture, for the hamlet's paths.
 function dirtURL() {
@@ -2303,23 +2368,27 @@ function drawRoad(g) {
   const ground = GROUND[Math.min(3, S.season || 0)];
   const tile = ready(ground) && g.createPattern && typeof DOMMatrix !== 'undefined' ? ART[ground] : null;
   if (tile) {
-    const groundAt = (deg) => { const pat = g.createPattern(tile, 'repeat'); pat.setTransform(new DOMMatrix().rotate(deg + GROOVE).scale(GROUND_W / tile.naturalWidth)); return pat; };
+    // Eric's painted road (sheet 12), straightened into a strip whose ruts run its length (kit
+    // tools/strip.py), and laid along each straight stretch like boards end to end (Eric, 20 Dec: the
+    // square tiles looked stretched). The corners are filled from the same strip.
+    const k = ROAD_W / tile.naturalHeight;
+    const along = (ax, ay, deg, rep) => { const pat = g.createPattern(tile, rep); pat.setTransform(new DOMMatrix().translate(ax, ay).rotate(deg).translate(0, -ROAD_W / 2).scale(k)); return pat; };
     const runs = [];
     for (let i = 1; i < pts.length; i++) {
       const deg = Math.round((Math.atan2(pts[i][1] - pts[i - 1][1], pts[i][0] - pts[i - 1][0]) * 180) / Math.PI);
       const last = runs[runs.length - 1];
       if (last && last.deg === deg) last.to = i; else runs.push({ from: i - 1, to: i, deg });
     }
-    stroke(22.5, groundAt(runs.length ? runs[0].deg : 0));
+    stroke(ROAD_W, runs.length ? along(pts[runs[0].from][0], pts[runs[0].from][1], runs[0].deg + 45, 'repeat') : C.road);
     g.save(); g.lineCap = 'butt';
     for (const r of runs) {
       const [ax, ay] = pts[r.from], [bx, by] = pts[r.to], len = Math.hypot(bx - ax, by - ay);
       if (len < 1) continue;
-      const cut = (k) => (k === 0 || k === pts.length - 1 ? 0 : 13) / len; // stop where the corner's curve begins
+      const cut = (q) => (q === 0 || q === pts.length - 1 ? 0 : 13) / len; // stop where the corner's curve begins
       const t0 = cut(r.from), t1 = 1 - cut(r.to);
       if (t1 <= t0) continue;
       g.beginPath(); g.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0); g.lineTo(ax + (bx - ax) * t1, ay + (by - ay) * t1);
-      g.lineWidth = 22.5; g.strokeStyle = groundAt(r.deg); g.stroke();
+      g.lineWidth = ROAD_W; g.strokeStyle = along(ax, ay, r.deg, 'repeat-x'); g.stroke();
     }
     g.restore();
     stroke(22.5, 'rgba(60,42,24,0.06)');
@@ -2509,7 +2578,9 @@ function drawHero() {
   const bob = h.walking ? Math.abs(Math.sin(S.time * 10)) * 1.5 : 0;
   const swing = h.swing ? Math.sin(h.swing * 9) : 0;
   const lit = S.time < (h.skillUntil || 0);
-  upright(x, y, () => {
+  // Stood upright about the hero's own spot on the road, so the feet sit on the road's middle
+  // whichever way the board lies (the +6 is a step down the screen, not along the board).
+  upright(h.x, h.y, () => {
     ctx.save();
     ctx.translate(x, y - bob);
     // Walking: faces the way it goes. Standing and fighting: faces the foe it strikes (h.face is set in
@@ -2685,7 +2756,7 @@ function drawCameo() {
   const c = S.cameo;
   if (!c) return;
   const a = Math.min(1, c.t / 0.35, (CAMEO.stay - c.t) / 0.5);
-  upright(c.x, c.y + 6, () => {
+  upright(c.x, c.y, () => {
     ctx.save();
     ctx.globalAlpha = Math.max(0, a);
     ctx.translate(c.x, c.y + 6);
@@ -2704,9 +2775,10 @@ function drawCameo() {
 }
 // A hero's spoken line: a small parchment bubble over them, held a moment, then fading.
 function drawBark(tx) {
-  const h = tx.cameo ? S.cameo : S.hero, x = h ? h.x : tx.x, y = (h ? h.y : tx.y) - 50;
+  const h = tx.cameo ? S.cameo : S.hero, ax = h ? h.x : tx.x, ay = h ? h.y : tx.y, x = ax, y = ay - 50;
   const life = tx.life || 1.8, a = Math.min(1, (life - tx.t) / 0.35, tx.t / 0.12);
-  upright(x, y, () => {
+  upright(ax, ay, () => { // anchored on the speaker, so the bubble sits straight over their head
+
     ctx.save();
     ctx.globalAlpha = Math.max(0, a);
     ctx.font = 'bold 9.5px Nunito, sans-serif';
@@ -2769,8 +2841,8 @@ function barkFrom(events) {
       // The cameo's words go on their card at the side, with a big portrait, not in a small bubble.
       showCameoCard(e.kind, lines[i]);
       S.fx.push({ type: 'arrive', x: S.cameo.x, y: S.cameo.y, t: 0, life: 1.1 });
-      // Their own theme, for a few seconds over a lowered wave track (the wave music carries on).
-      sound.sting('hero-' + e.kind, 6500);
+      // No theme for a cameo: Eric found it broke into the wave music (20 Dec). Hero themes play on
+      // the hero screen, in their own scenes, and on the season's end card instead.
       const key = cameoKey(e.kind, i);
       if (voiceOn && VOICED.has(key) && !sound.speaking()) sound.voice(`voice/${key}.mp3`);
       // The hero you chose answers, a beat later.
@@ -3066,7 +3138,7 @@ function fxArt(n, x, y, w, a = 1, rot = 0, flipX = 1) {
   if (!ready(n) || a <= 0) return false;
   const im = ART[n], h = (w * im.naturalHeight) / im.naturalWidth;
   ctx.save(); ctx.globalAlpha *= Math.min(1, a); ctx.translate(x, y); if (rot) ctx.rotate(rot); if (flipX !== 1) ctx.scale(flipX, 1);
-  ctx.drawImage(im, -w / 2, -h / 2, w, h); ctx.restore();
+  ctx.drawImage(mip(n, im, w * dpr * scale), -w / 2, -h / 2, w, h); ctx.restore();
   return true;
 }
 const screenX = (x, y) => (turned ? y : x); // across the screen, whichever way the board lies
@@ -3670,10 +3742,10 @@ function plaque() {
   let x, y, w, h;
   const slots = groups.length + (more ? 1 : 0);
   if (!vert) {
-    w = 84 + slots * 60; h = 42;
+    w = 90 + slots * 60; h = 46;
     x = nx < gx ? gx - 22 * scale - w : gx + 22 * scale; y = gy - h / 2;
   } else {
-    w = 54; h = 38 + slots * 50;
+    w = 56; h = 62 + slots * 50;
     x = gx - w / 2; y = ny < gy ? gy - 22 * scale - h : gy + 22 * scale;
   }
   x = Math.max(6, Math.min(vw - w - 6, x)); y = Math.max(6, Math.min(vh - h - 6, y));
@@ -3690,27 +3762,50 @@ function drawPlaque() {
   try { paintPlaque(p); } finally { ctx.restore(); }
 }
 function paintPlaque(p) {
-  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+  const now = performance.now(), pulse = 0.5 + 0.5 * Math.sin(now / 320);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = 'rgba(30,21,14,0.88)';
-  ctx.strokeStyle = p.boss ? `rgba(192,86,63,${0.6 + 0.4 * pulse})` : `rgba(224,176,74,${0.5 + 0.4 * pulse})`;
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(p.x, p.y, p.w, p.h, 10) : ctx.rect(p.x, p.y, p.w, p.h); ctx.fill(); ctx.stroke();
+  const rr = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); };
+  // A carved board: dark wood, a gold rim that breathes, an inner bevel. A boss wave rims in red.
+  ctx.save();
+  ctx.shadowColor = p.boss ? `rgba(200,70,40,${0.35 + 0.35 * pulse})` : `rgba(240,190,90,${0.25 + 0.3 * pulse})`; ctx.shadowBlur = 10 + 6 * pulse;
+  const wood = p.vert ? ctx.createLinearGradient(p.x, 0, p.x + p.w, 0) : ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+  wood.addColorStop(0, '#5a3d24'); wood.addColorStop(0.5, '#3b2716'); wood.addColorStop(1, '#2a1b0f');
+  rr(p.x, p.y, p.w, p.h, 12); ctx.fillStyle = wood; ctx.fill();
+  ctx.restore();
+  const rim = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+  rim.addColorStop(0, p.boss ? '#f0a080' : '#f6d98a'); rim.addColorStop(1, p.boss ? '#8a2f1c' : '#9a6a24');
+  rr(p.x + 1, p.y + 1, p.w - 2, p.h - 2, 11); ctx.strokeStyle = rim; ctx.lineWidth = 2; ctx.stroke();
+  rr(p.x + 4.5, p.y + 4.5, p.w - 9, p.h - 9, 8); ctx.strokeStyle = 'rgba(255,220,150,0.16)'; ctx.lineWidth = 1; ctx.stroke();
   const early = p.label.startsWith('Call');
+  // The send seal: a gold medallion with a horn's arrow, the one thing on the board to press.
+  const mc = p.vert ? [p.x + p.w / 2, p.y + 21] : [p.x + 24, p.y + p.h / 2], mr = 14;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(mc[0], mc[1], mr + 3 + 2 * pulse, 0, Math.PI * 2); ctx.fillStyle = `rgba(246,210,120,${0.18 + 0.2 * pulse})`; ctx.fill();
+  const gold = ctx.createRadialGradient(mc[0] - 4, mc[1] - 5, 2, mc[0], mc[1], mr);
+  gold.addColorStop(0, '#fff0b8'); gold.addColorStop(0.55, '#e6b14c'); gold.addColorStop(1, '#a8701f');
+  ctx.beginPath(); ctx.arc(mc[0], mc[1], mr, 0, Math.PI * 2); ctx.fillStyle = gold; ctx.fill();
+  ctx.strokeStyle = '#5a3a12'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = '#3a220c';
+  if (early) { ctx.font = 'bold 12px Lilita, Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('+', mc[0], mc[1] + 4.5); }
+  else { ctx.beginPath(); ctx.moveTo(mc[0] - 4, mc[1] - 6.5); ctx.lineTo(mc[0] + 7, mc[1]); ctx.lineTo(mc[0] - 4, mc[1] + 6.5); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 1;
   if (!p.vert) {
-    const [l1, l2] = early ? ['Call early', p.label.slice(11)] : ['Tap to', 'send'];
-    ctx.fillStyle = '#e0b04a'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.textAlign = 'left';
-    ctx.fillText(l1, p.x + 10, p.y + 16);
-    ctx.fillStyle = '#f4ead6'; ctx.font = '15px Lilita, Nunito, sans-serif';
-    ctx.fillText(l2, p.x + 10, p.y + 32);
+    const [l1, l2] = early ? ['Call early', p.label.slice(11)] : ['Next wave', 'Send'];
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e8c77a'; ctx.font = 'bold 10px Nunito, sans-serif'; ctx.fillText(l1.toUpperCase(), p.x + 43, p.y + 17);
+    ctx.fillStyle = '#fbf1da'; ctx.font = '16px Lilita, Nunito, sans-serif'; ctx.fillText(l2, p.x + 43, p.y + 33);
   } else {
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#e0b04a'; ctx.font = 'bold 10px Nunito, sans-serif';
-    ctx.fillText(early ? 'Early' : 'Send', p.x + p.w / 2, p.y + 14);
-    ctx.fillStyle = '#f4ead6'; ctx.font = '13px Lilita, Nunito, sans-serif';
-    ctx.fillText(early ? p.label.slice(11) : '\u25B6', p.x + p.w / 2, p.y + 28);
+    ctx.fillStyle = '#fbf1da'; ctx.font = '12px Lilita, Nunito, sans-serif';
+    ctx.fillText(early ? p.label.slice(11) : 'Send', p.x + p.w / 2, p.y + 48);
   }
-  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 84 + 15 + i * 60, cy: p.vert ? p.y + 38 + 16 + i * 50 : p.y + p.h / 2 });
+  ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  // a thin gold rule between the seal and the foes
+  ctx.strokeStyle = 'rgba(224,176,74,0.35)'; ctx.lineWidth = 1; ctx.beginPath();
+  if (p.vert) { ctx.moveTo(p.x + 10, p.y + 56); ctx.lineTo(p.x + p.w - 10, p.y + 56); } else { ctx.moveTo(p.x + 88, p.y + 9); ctx.lineTo(p.x + 88, p.y + p.h - 9); }
+  ctx.stroke();
+  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 84 + 21 + i * 60, cy: p.vert ? p.y + 58 + 16 + i * 50 : p.y + p.h / 2 });
   if (p.more) {
     const { cx, cy } = slot(p.groups.length);
     ctx.fillStyle = 'rgba(239,228,204,0.75)'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.textAlign = 'center';
@@ -3727,7 +3822,7 @@ function paintPlaque(p) {
     ctx.restore();
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.strokeStyle = boss ? 'rgba(230,120,90,0.9)' : 'rgba(224,176,74,0.55)'; ctx.lineWidth = 1.2;
+    ctx.strokeStyle = boss ? 'rgba(236,120,90,0.95)' : '#d9a947'; ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

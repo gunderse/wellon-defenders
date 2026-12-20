@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.43.0';
+export const VERSION = '0.44.0';
 export const W = 360;
 export const H = 640;
 
@@ -652,7 +652,7 @@ export function newGame(opts = {}) {
     queue: [],
     waveTime: 0,
     offers: [],
-    unlocked: { watch: true, signal: true, ballista: !!perks.ballista, forge: !!perks.forge, cairn: false, lamp: !!perks.lamp, garrison: !!perks.garrison },
+    unlocked: { watch: true, signal: true, ballista: !!perks.ballista, forge: !!perks.forge, cairn: !!perks.cairn, lamp: !!perks.lamp, garrison: !!perks.garrison },
     marketSize: perks.market ? 4 : 3, // offers at each market
     tal: { ...(perks.tal || {}) }, // what the hamlet's talents give this run
     wardLeft: (perks.tal || {}).ward || 0, // Last light: foes turned at the hearth door this season
