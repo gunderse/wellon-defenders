@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Defend the Realm</title>
+<meta name="claude:search" content="An alpha of a tower defense game set in Wellon, in Boneyard Harvest's painted grass-and-road look. A year of four seasons of five waves on a fixed winding road: Greenrise, Goldturn, Ironmonth and Deepcold. Tap marked rings beside the road to build, upgrade or demolish watch posts, signal towers and bone ballistas, pick one of three offers at a market between waves, and drive off Lord Breck, a great brown Auger, Dreid with stone golems and finally Vile in the snow. Runs save between waves, and a hamlet between runs spends what they bring home. Painted grass greying to the east, gold, iron grey and snow by season, bone-coloured towers, parchment and slate cards.">
+<meta name="theme-color" content="#2a1b12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Defend">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <span class="stat"><img class="hudico" src="art/ic-crown.webp" alt=""><b id="crowns">120</b><span class="lbl"> crowns</span></span>
+  <span class="stat"><img class="hudico" src="art/ic-ember.webp" alt=""><b id="embers">10</b><span class="lbl"> embers</span></span>
+  <span class="stat" id="wave">Wave waiting</span>
+</div>
+
+<div id="ctl">
+  <button id="pause" aria-label="Pause">❚❚</button>
+  <button id="speed" aria-label="Game speed">1x</button>
+  <button id="sound" aria-label="Mute sound">♪</button>
+  <button id="guidebtn" aria-label="Tower guide">?</button>
+  <button id="gear" aria-label="Settings">⚙</button>
+</div>
+
+<div id="spells">
+  <button id="herobtn" class="spell hero" aria-label="Erwin Teluron" hidden><span class="hface"></span><span class="hlv">1</span></button>
+  <button id="heroskill" class="spell" aria-label="Split the ember" hidden><img src="art/ic-ember.webp" alt=""></button>
+  <button id="spell-emberfall" class="spell" aria-label="Ember fall" hidden><img src="art/ic-sp-emberfall.webp" alt=""></button>
+  <button id="spell-watch" class="spell" aria-label="Call the watch" hidden><img src="art/ic-sp-watch.webp" alt=""></button>
+</div>
+
+<div id="pop" hidden></div>
+<div id="guide" hidden></div>
+<div id="tip" hidden></div>
+<div id="foe" hidden></div>
+<div id="pausecard" hidden></div>
+
+<div id="sheet"></div>
+
+<div id="overlay"></div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

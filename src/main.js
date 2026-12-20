@@ -1,0 +1,3532 @@
+// Defend the Realm: drawing, input and screens.
+import {
+  VERSION, W, H, COLS, ROWS, CELL, TOP, GATE, HEARTH, ROAD, TOWERS, ENEMIES, SEASONS, seasonOf, nextSeason, OFFERS,
+  newGame, newReplay, REPLAY_CROWNS, build, startWave, update, towerAt, canBuild, canUpgrade, upgrade, nextUpgrade, nextUpgrades, masterOf, stats, towerCost, AIMS, AIMED, aimOf, setAim, canCallEarly, callEarly, earlyBonus, MASTER_FROM, PASSIVE, POSTED, postOf, pointAt,
+  cellAt, cellCenter, key, isHearth, nextCells, layTile, undoTile, clearRoad, tilesLeft,
+  pickOffer, totalEnemies, isSpot, EXTRA_SPOTS,
+  snapshot, restore, SEASON_SPOTS, pullDown, pullDownRefund, SPELLS, castSpell, spellReady, spellLeft, canGoOn, goOn, nightSeason, DIFFS, diffOf, setDiff,
+  ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
+  HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
+} from './game.js';
+import * as sound from './sound.js';
+import { SCENES, SPEAKERS, SEASON_SCENES, TALE_ORDER, voiceKey, BARKS, barkKey, CAMEOS, cameoKey, HELD_LINES, heldKey, CAMEO_REPLIES, replyKey, BOSS_LINES, bossLineKey, HERO_MID, midKey } from './story.js';
+import { VOICED } from './voices.js';
+import { BUILDINGS, newHamlet, cleanHamlet, perks, nextLevel, canBuy, buy, bankRun, keptHome, markBanked, records, DEEDS, levelOf, pointsOf, canLearn, learn, unlearnAll, TALENTS, BRANCHES, MAX_LEVEL, forkOf } from './hamlet.js';
+
+// Road-laying is parked for a later bonus mode. Add ?mode=road to the address to play it.
+const MODE = (() => { try { return new URLSearchParams(location.search || '').get('mode') === 'road' ? 'road' : 'season'; } catch { return 'season'; } })();
+const waves = () => seasonOf(S).waves.length;
+
+const canvas = document.getElementById('game');
+let ctx = canvas.getContext('2d'); // swapped for a moment to draw a foe's portrait
+const hud = {
+  crowns: document.getElementById('crowns'),
+  embers: document.getElementById('embers'),
+  wave: document.getElementById('wave'),
+};
+const sheet = document.getElementById('sheet');
+const pop = document.getElementById('pop');
+const overlay = document.getElementById('overlay');
+
+// ---------- saves ----------
+// Both live in this browser's storage: the hamlet, and the run in progress (saved between waves).
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is off: play without saves */ } },
+};
+const HAMLET_KEY = 'dtr-hamlet', RUN_KEY = 'dtr-run', SOUND_KEY = 'dtr-sound', TIPS_KEY = 'dtr-tips', DIFF_KEY = 'dtr-diff', BUZZ_KEY = 'dtr-buzz';
+let HAM = cleanHamlet(store.get(HAMLET_KEY));
+let buzzOn = store.get(BUZZ_KEY) !== false;
+let lastSave = '';
+function persist() {
+  if (S.mode !== 'season') return;
+  const snap = snapshot(S);
+  if (!snap) return; // mid-wave: keep the save from before the wave
+  const json = JSON.stringify(snap);
+  if (json !== lastSave) { lastSave = json; store.set(RUN_KEY, snap); }
+}
+
+// The hero for the next run, chosen on the hero screen: Erwin Teluron or Gideon Castell.
+const HERO_KEY = 'dtr-hero';
+let HERO = HERO_ORDER.includes(store.get(HERO_KEY)) ? store.get(HERO_KEY) : 'erwin';
+const heroFirst = (k = S.hero ? S.hero.kind : HERO) => (HEROES[k].name.startsWith('The ') ? HEROES[k].name : HEROES[k].name.split(' ')[0]); // always "The Fox" (Eric, 19 Dec)
+const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+// The first two heroes stand with you from the start; the others join once a season is held (drafts).
+const HERO_JOINS = { simonus: 0, pike: 1, fox: 2, eryss: 3 };
+const heroOpen = (k) => HERO_JOINS[k] === undefined || ((HAM.stars || [])[HERO_JOINS[k]] || 0) > 0;
+if (!heroOpen(HERO)) HERO = 'erwin';
+const chosenDiff = () => (DIFFS[store.get(DIFF_KEY)] ? store.get(DIFF_KEY) : 'steady');
+let S = newGame({ mode: MODE, perks: perks(HAM), diff: chosenDiff(), hero: HERO });
+let selected = null; // { cell: [c, r] } for an empty square, { tower } for a built one
+let painting = false; // finger held down while laying road
+let paused = false;
+let speed = 1; // steps of the rules per frame
+let aiming = null; // a spell waiting for a tap on the road
+const SPEEDS = [1, 2, 3, 5, 10];
+const pauseBtn = document.getElementById('pause');
+const speedBtn = document.getElementById('speed');
+const soundBtn = document.getElementById('sound');
+const guideBtn = document.getElementById('guidebtn');
+const guide = document.getElementById('guide');
+guide.hidden = true;
+
+// The pause card: a parchment plaque over the field with where the year stands and how the
+// road is going, and one big button back to the fight. The field stays live for building.
+const pauseCard = document.getElementById('pausecard');
+function renderPauseCard() {
+  if (!pauseCard) return;
+  const show = paused && !!overlay.hidden && !S.over && S.phase !== 'won' && S.phase !== 'lost';
+  pauseCard.hidden = !show;
+  if (!show || !pauseCard.replaceChildren) return;
+  const sn = seasonOf(S);
+  const fight = S.towers.filter((x) => !PASSIVE[x.kind]).sort((a, b) => (b.kills || 0) - (a.kills || 0) || (b.dealt || 0) - (a.dealt || 0))[0];
+  const stat = (n, label) => el('div', { class: 'pstat' }, [el('b', { text: String(n) }), el('span', { text: label })]);
+  pauseCard.replaceChildren(
+    el('p', { class: 'kicker', text: `${sn.name} · wave ${S.wave + 1} of ${waves()}` }),
+    el('h2', { text: 'Paused' }),
+    el('div', { class: 'prule' }),
+    el('div', { class: 'pstats' }, [
+      stat(S.killed || 0, 'turned back'),
+      stat(S.embers, S.embers === 1 ? 'ember left' : 'embers left'),
+      stat(S.towers.length, S.towers.length === 1 ? 'tower' : 'towers'),
+      stat(S.crowns, 'crowns'),
+    ]),
+    ...(fight && fight.kills ? [el('p', { class: 'pbest', text: `Best tower: ${fight.level > 2 ? masterOf(fight).name : TOWERS[fight.kind].name}, ${fight.kills} turned back` })] : []),
+    ...(S.hero && S.hero.kills ? [el('p', { class: 'pbest', text: `${HEROES[S.hero.kind].name.startsWith('The ') ? HEROES[S.hero.kind].name : HEROES[S.hero.kind].name.split(' ')[0]}: ${S.hero.kills} turned back` })] : []),
+    el('p', { class: 'pnote', text: 'You can still build and upgrade while the road waits.' }),
+    el('button', { class: 'btn gold presume', text: 'Back to the fight', on: () => setPaused(false) }),
+  );
+}
+// Two kinds of pause: the player's own (the pause button, Space, or leaving the app) stops the
+// music and the sound too; a dialog that holds the game still (settings, a master path, a new
+// foe's card) stops only the game, and the music plays on, as Eric asked.
+let playerPaused = false;
+function setPaused(p, byPlayer = false) {
+  paused = p;
+  if (byPlayer) playerPaused = p;
+  if (!p) playerPaused = false;
+  sound.pauseAll(p && playerPaused);
+  renderPauseCard();
+  pauseBtn.textContent = p ? '▶' : '❚❚';
+  pauseBtn.setAttribute('aria-label', p ? 'Resume' : 'Pause');
+  pauseBtn.classList.toggle('on', p);
+}
+pauseBtn.addEventListener('click', () => setPaused(!paused, true));
+speedBtn.addEventListener('click', () => {
+  speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+  speedBtn.textContent = speed + 'x';
+  speedBtn.classList.toggle('on', speed > 1);
+});
+// Sound starts on the first tap (browsers ask for that); the choice to mute is kept.
+function setSound(on) {
+  sound.setMuted(!on);
+  soundBtn.setAttribute('aria-label', on ? 'Mute sound' : 'Turn sound on');
+  soundBtn.classList.toggle('off', !on);
+  store.set(SOUND_KEY, on);
+}
+soundBtn.addEventListener('click', () => { sound.unlock(); setSound(sound.isMuted()); });
+window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
+window.addEventListener('keydown', () => sound.unlock(), { capture: true });
+setSound(store.get(SOUND_KEY) !== false);
+const VOL_KEY = 'dtr-vol';
+{ const v = store.get(VOL_KEY); if (v && typeof v === 'object') sound.setVolumes(v.fx, v.music); }
+// First-game tips: each shows once, at the moment it helps, and can all be turned off.
+const tipBox = document.getElementById('tip');
+tipBox.hidden = true;
+let TIPS = store.get(TIPS_KEY);
+if (!TIPS || typeof TIPS !== 'object') TIPS = { seen: {}, off: false };
+TIPS.seen = TIPS.seen || {};
+let tipNow = null;
+const TIP_TEXT = {
+  build: 'Tap a ring beside the road to see a tower and its reach. Tap the tower again to build it.',
+  send: 'When you are ready, tap Send the wave. The buttons at the top pause the game and speed it up.',
+  upgrade: 'A gold arrow over a tower means you can afford to upgrade it. Tap the tower to see how.',
+  early: 'The whole wave is out on the road. You can call the next one now for extra crowns.',
+  guide: 'If you forget what a tower does, the ? button at the top lists them all.',
+  hero: 'Your hero holds the road beside the towers. Tap the hero, then the road, to move them. Their skill is the button under their face.',
+  night: 'The Long Night has no end. Each night is harder, and each closes with a boss come back stronger. Hold as long as you can.',
+};
+function wantTip() {
+  if (TIPS.off || !overlay.hidden || S.mode !== 'season' || coachOn()) return null;
+  const want = (k) => (!TIPS.seen[k] ? k : null);
+  if (S.night && S.phase === 'prep') return want('night');
+  if (S.phase === 'prep' && !S.towers.length) return want('build');
+  if (S.phase === 'prep' && S.wave === 0 && S.season === 0 && S.towers.length) return want('send');
+  if (S.hero && S.phase === 'prep' && S.wave === 1 && S.season === 0) return want('hero');
+  if (S.phase === 'prep' && S.wave >= 1) {
+    const up = S.towers.some((t) => { const u = nextUpgrade(S, t); return u && S.crowns >= u.cost; });
+    if (up) return want('upgrade');
+    if (S.wave >= 2) return want('guide');
+  }
+  if (canCallEarly(S)) return want('early');
+  return null;
+}
+let tipTimer = 0;
+function hideTip() { tipNow = null; tipBox.hidden = true; }
+function checkTip() {
+  const k = wantTip();
+  if (k === tipNow) return;
+  if (!k) { if (tipNow) hideTip(); return; }
+  tipNow = k;
+  // A slim strip at the edge of the field, never over the middle of it. It fades by itself
+  // after a while and counts as seen.
+  const seen = () => { TIPS.seen[k] = true; store.set(TIPS_KEY, TIPS); };
+  tipBox.replaceChildren(
+    el('span', { class: 'tipicon', text: '💡' }),
+    el('p', { text: TIP_TEXT[k] }),
+    el('div', { class: 'row' }, [
+      el('button', { class: 'quiet', text: 'No more tips', on: () => { TIPS.off = true; store.set(TIPS_KEY, TIPS); hideTip(); } }),
+      el('button', { class: 'ghost', text: 'Got it', on: () => { seen(); hideTip(); } }),
+    ]),
+  );
+  tipBox.hidden = false;
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => { if (tipNow === k) { seen(); hideTip(); } }, 9000);
+}
+// The tower guide: every tower, what it does, how far it reaches, how it is upgraded, and where to find it.
+const reachWord = (r) => (r <= 85 ? 'short' : r <= 100 ? 'middling' : r <= 130 ? 'long' : 'very long');
+const UNLOCKED_BY = { ballista: 'ballista', forge: 'forgeplans', cairn: 'cairnlore', lamp: 'lamplighters', garrison: 'musterroll' };
+let pausedBeforeGuide = false;
+function showGuide() {
+  pausedBeforeGuide = paused;
+  setPaused(true);
+  const rows = Object.keys(TOWERS).map((k) => {
+    const d = TOWERS[k];
+    const known = S.unlocked[k];
+    const offer = UNLOCKED_BY[k] && OFFERS[UNLOCKED_BY[k]];
+    const where = known ? '' : k === 'ballista'
+      ? `Not yet yours: look for ${offer.name} in the market, or build the smithy in the hamlet.`
+      : `Not yet yours: look for ${offer.name} in the market${k === 'lamp' || k === 'garrison' ? '' : ' from Goldturn on'}.`;
+    const how = POSTED[k] ? 'Its men hold the nearest road in reach; bosses and fliers pass them.' : PASSIVE[k] ? 'Shoots nothing.' : AIMED[k] ? 'Can be told what to aim at.' : 'Hits everything near it at once.';
+    return el('div', { class: 'grow' + (known ? '' : ' locked') }, [
+      icon(k),
+      el('div', { class: 'gtext' }, [
+        el('p', { class: 'gname', text: `${d.name} · ${d.cost} crowns` }),
+        el('p', { class: 'gline', text: `${d.blurb}. ${how} Reach: ${reachWord(d.range)}.` }),
+        el('p', { class: 'gline', text: `Upgrade: ${d.upgrade.name}, ${d.upgrade.cost} crowns. ${d.upgrade.blurb}.` }),
+        el('p', { class: 'gline', text: `Master, choose one path ${MASTER_FROM ? 'from Goldturn on' : 'any time'}:` }),
+        ...d.masters.map((m) => el('p', { class: 'gline path', text: `${m.name}, ${m.cost} crowns. ${m.blurb}.` })),
+        ...(where ? [el('p', { class: 'gline where', text: where })] : []),
+      ]),
+    ]);
+  });
+  guide.replaceChildren(dialog({ cls: 'guidepanel', title: 'The towers', close: hideGuide, body: [
+    el('button', { class: 'btn gold treebtn', text: 'See the growth tree', on: () => { guide.hidden = true; showTree(() => { overlay.hidden = true; setPaused(pausedBeforeGuide); }); } }),
+    el('p', { class: 'gnote', text: 'Tap a ring, then a tower, to see its reach before you build. A gold arrow over a tower means you can afford its next upgrade; a faint one means not yet.' }),
+    ...rows,
+    ...(finePointer() ? [el('div', { class: 'keys' }, [el('p', { class: 'gname', text: 'Keys' }), ...KEYS.map(([key, what]) => el('p', { class: 'keyrow' }, [el('kbd', { text: key }), el('span', { text: what })]))])] : []),
+  ], foot: [el('button', { class: 'primary', text: 'Back to the road', on: hideGuide })] }));
+  guide.hidden = false;
+}
+const finePointer = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+function hideGuide() {
+  guide.hidden = true;
+  setPaused(pausedBeforeGuide);
+}
+guideBtn.addEventListener('click', () => (guide.hidden ? showGuide() : hideGuide()));
+// Space pauses on a keyboard; leaving the app pauses on a phone.
+// Keys on a computer: Space pauses, F changes speed, 1–9 pick a tower for the open ring (press
+// again to build), U upgrades the selected tower, Delete demolishes it (press twice), Q and W ready
+// the spells, Enter sends the wave or calls it early, Escape closes what's open.
+const KEYS = [['Space', 'pause'], ['F', 'speed'], ['1–9', 'pick a tower, press again to build'], ['U', 'upgrade'], ['A', 'the tower\'s ability'], ['Delete', 'demolish (twice)'], ['Q / W', 'spells'], ['E', 'move the hero'], ['R', "the hero's skill"], ['Enter', 'send the wave'], ['Esc', 'close']];
+window.addEventListener('keydown', (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.target && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName || '')) return;
+  const k = ev.key || '';
+  if (ev.code === 'Space') { ev.preventDefault(); setPaused(!paused, true); return; }
+  if (k === 'Escape') {
+    if (aiming) { aiming = null; renderSpells(); renderSheet(); } else if (selected) close();
+    return;
+  }
+  if (!overlay.hidden && S.phase !== 'wave') return; // a card is open: leave the keys to it
+  const lower = k.toLowerCase();
+  if (lower === 'f') { speedBtn.click(); return; }
+  if (lower === 'q' && spellBtns.emberfall) { spellBtns.emberfall.click(); return; }
+  if (lower === 'w' && spellBtns.watch) { spellBtns.watch.click(); return; }
+  if (lower === 'e' && heroBtn) { heroBtn.click(); return; }
+  if (lower === 'r' && heroSkillBtn) { heroSkillBtn.click(); return; }
+  if (/^[1-9]$/.test(k) && selected && selected.cell) {
+    const kinds = Object.keys(TOWERS).filter((x) => S.unlocked[x]);
+    const kind = kinds[Number(k) - 1];
+    if (!kind) return;
+    const [c, r] = selected.cell;
+    if (selected.pick === kind) { if (build(S, c, r, kind)) close(); } else { selected.pick = kind; renderPop(); }
+    return;
+  }
+  if (lower === 'u' && selected && selected.tower) {
+    const t = selected.tower;
+    if (t.level === 2 && nextUpgrades(S, t).length > 1) showMasterCard(t);
+    else if (upgrade(S, t, 0)) { selected.aimOpen = false; renderPop(); }
+    return;
+  }
+  if (lower === 'a' && selected && selected.tower) { if (useAbility(S, selected.tower)) renderPop(); return; }
+  if ((k === 'Delete' || k === 'Backspace') && selected && selected.tower) {
+    const b = pop.querySelector && pop.querySelector('.demolish');
+    if (b) b.click();
+    return;
+  }
+  if (k === 'Enter') {
+    const b = sheet.querySelector && sheet.querySelector('button.primary');
+    if (b && !b.disabled) { ev.preventDefault(); b.click(); }
+  }
+});
+document.addEventListener?.('visibilitychange', () => { if (document.hidden && S.phase === 'wave') setPaused(true, true); });
+let dpr = 1, scale = 1, offX = 0, offY = 0, vw = 0, vh = 0;
+
+
+// Room kept clear for the top bar and the bottom sheet, measured from the page itself, so a
+// phone's notch and home bar, a long hint or a second button never cover the board.
+let topRoom = 96, bottomRoom = 130;
+let wide = false;   // the bars sit in a floating column on the right instead of top and bottom
+let turned = false; // the board lies on its side, gate on the left, so it fills a landscape screen
+let SIDE = 352;     // width of the floating column, with its margin
+let stackRoom = { top: 96, bottom: 130 }; // last measured top and bottom bars, kept to weigh the two layouts
+let ctlRow = { top: 56, left: 220, height: 44 }; // where the top buttons sit; the boss bar shares their row
+const rootStyle = document.documentElement && document.documentElement.style;
+const hudEl = document.getElementById('hud');
+function measureRoom() {
+  const ctl = document.getElementById('ctl');
+  const box = ctl && ctl.getBoundingClientRect ? ctl.getBoundingClientRect() : null;
+  // On a wide screen the buttons sit just under the top card, however many lines it takes.
+  const hudBox = wide && hudEl && hudEl.getBoundingClientRect ? hudEl.getBoundingClientRect() : null;
+  if (hudBox && hudBox.bottom > 0 && ctl.style) ctl.style.top = Math.ceil(hudBox.bottom + 8) / uiZoom() + 'px';
+  else if (ctl && ctl.style) ctl.style.top = '';
+  const topNow = box && box.bottom > 0 ? Math.ceil(box.bottom) + 8 : 96;
+  if (box && box.bottom > 0) ctlRow = { top: box.top, left: box.left, height: box.height };
+  const sheetNow = sheet.getBoundingClientRect ? Math.ceil(vh - sheet.getBoundingClientRect().top) + 6 : 130;
+  // The bottom room only grows during a session, so the board doesn't jump as hints change.
+  const t = topNow, b = Math.max(bottomRoom, Math.min(sheetNow, vh * 0.4));
+  if (t === topRoom && b === bottomRoom) return false;
+  topRoom = t; bottomRoom = b;
+  if (!wide) stackRoom = { top: t, bottom: b };
+  return true;
+}
+// World point to screen point. When turned, the world's x runs down the screen and its y across.
+function toScreen(x, y) { return turned ? [offX + y * scale, offY + x * scale] : [offX + x * scale, offY + y * scale]; }
+// The board's own squares on screen: left, top, width, height.
+function boardRect() {
+  const [x0, y0] = toScreen(0, TOP), [x1, y1] = toScreen(W, TOP + ROWS * CELL);
+  return { left: Math.min(x0, x1), top: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+}
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  vw = window.innerWidth;
+  vh = window.innerHeight;
+  // The field always fills the whole screen; the bars float over its edges. On a landscape
+  // screen the board turns on its side. The bars go either top and bottom or in a column on
+  // the right, whichever leaves the board bigger.
+  turned = vw > vh;
+  const bw = (turned ? ROWS : COLS) * CELL, bh = (turned ? COLS : ROWS) * CELL;
+  SIDE = Math.round(Math.max(272, Math.min(352, vw * 0.32)) * uiZoom());
+  const stackScale = Math.min(vw / bw, (vh - stackRoom.top - stackRoom.bottom) / bh);
+  const sideScale = Math.min((vw - SIDE - 12) / bw, (vh - 12 - 40) / bh);
+  const wasWide = wide;
+  wide = vw >= 560 && sideScale > stackScale * 1.04;
+  if (wide !== wasWide) bottomRoom = wide ? 130 : stackRoom.bottom;
+  if (document.body && document.body.classList) document.body.classList.toggle('wide', wide);
+  if (rootStyle && rootStyle.setProperty) { rootStyle.setProperty('--side', (SIDE - 16) / uiZoom() + 'px'); rootStyle.setProperty('--ui', String(uiZoom())); }
+  measureRoom();
+  let left, top, roomW, roomH;
+  if (wide) {
+    // 40 above for the boss bar. The cards float on the right; when the screen is wide enough
+    // the board sits in the middle, with field on both sides, rather than pushed to the left.
+    left = 6; top = 6 + 40; roomW = vw - SIDE - 12; roomH = vh - 12 - 40;
+    const k = Math.min(roomW / bw, roomH / bh), spare = vw - bw * k;
+    if (spare / 2 >= SIDE) { left = 0; roomW = vw; }
+  }
+  else { left = 0; top = topRoom; roomW = vw; roomH = vh - topRoom - bottomRoom; }
+  scale = Math.min(roomW / bw, roomH / bh);
+  // Centre the board in its room; turned, the world's TOP edge lies on the left.
+  const ox = left + (roomW - bw * scale) / 2, oy = top + (roomH - bh * scale) / 2;
+  if (turned) { offX = ox - TOP * scale; offY = oy; }
+  else { offX = ox; offY = oy - TOP * scale; }
+  // Whole device pixels, so the field is drawn crisp rather than smeared between pixels.
+  offX = Math.round(offX * dpr) / dpr;
+  offY = Math.round(offY * dpr) / dpr;
+  window.dtrView = { scale, offX, offY, topRoom, bottomRoom, wide, turned, side: SIDE, toScreen, board: boardRect() }; // read by the tests
+  if (wide) topRoom = 8;
+  if (rootStyle && rootStyle.setProperty) {
+    rootStyle.setProperty('--top-band', topRoom + 'px');
+    rootStyle.setProperty('--bottom-band', bottomRoom + 'px');
+    rootStyle.setProperty('--tip-top', topRoom + 'px');
+  }
+  canvas.width = Math.round(vw * dpr);
+  canvas.height = Math.round(vh * dpr);
+  canvas.style.width = vw + 'px';
+  canvas.style.height = vh + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+function toWorld(clientX, clientY) {
+  return turned ? [(clientY - offY) / scale, (clientX - offX) / scale] : [(clientX - offX) / scale, (clientY - offY) / scale];
+}
+
+// Drawing in the world. setWorld puts the canvas in world units (turned on a landscape screen).
+// upright draws one piece (a tower, a walker, a tree) at its world spot but standing up on
+// screen, so pictures never lie on their side when the board does.
+let shakeNow = 0;
+function setWorld(c = ctx) {
+  const d = dpr * scale;
+  if (turned) c.setTransform(0, d, d, 0, dpr * (offX + shakeNow), dpr * offY);
+  else c.setTransform(d, 0, 0, d, dpr * (offX + shakeNow), dpr * offY);
+}
+function upright(x, y, fn, c = ctx) {
+  if (!turned) return fn();
+  const d = dpr * scale, [sx, sy] = toScreen(x, y);
+  c.save(); c.setTransform(d, 0, 0, d, dpr * (sx + shakeNow) - d * x, dpr * sy - d * y);
+  try { return fn(); } finally { c.restore(); }
+}
+
+// Lays a tile if the finger is on a square the road can grow into.
+function tryLay(ev) {
+  const cell = cellAt(...toWorld(ev.clientX, ev.clientY));
+  if (cell && layTile(S, cell[0], cell[1])) renderSheet();
+}
+
+canvas.addEventListener('pointerdown', (ev) => {
+  if (S.phase === 'won' || S.phase === 'lost' || S.phase === 'turned') return;
+  if (S.phase === 'road') { painting = true; tryLay(ev); return; }
+  const pl = plaque();
+  if (pl && ev.clientX >= pl.x && ev.clientX <= pl.x + pl.w && ev.clientY >= pl.y && ev.clientY <= pl.y + pl.h) { plaqueTap(); return; }
+  if (aiming === 'hero') {
+    if (moveHero(S, ...toWorld(ev.clientX, ev.clientY))) { aiming = null; renderSpells(); renderSheet(); }
+    else { const [x, y] = toWorld(ev.clientX, ev.clientY); S.texts.push({ x, y, text: 'On the road', t: 0, stolen: true }); }
+    return;
+  }
+  if (S.hero && heroUp(S)) { // a tap on the hero readies a move
+    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
+    if (Math.hypot(wx - S.hero.x, wy - (S.hero.y - 12)) < 20) { aiming = 'hero'; selected = null; renderSpells(); renderSheet(); return; }
+  }
+  if (aiming) {
+    const k = aiming;
+    if (castSpell(S, k, ...toWorld(ev.clientX, ev.clientY))) { aiming = null; renderSpells(); renderSheet(); }
+    else { const [x, y] = toWorld(ev.clientX, ev.clientY); S.texts.push({ x, y, text: 'On the road', t: 0, stolen: true }); }
+    return;
+  }
+  const cell = cellAt(...toWorld(ev.clientX, ev.clientY));
+  if (!cell || S.roadSet.has(key(...cell)) || isHearth(...cell)) { selected = null; renderSheet(); return; }
+  const t = towerAt(S, cell[0], cell[1]);
+  if (!t && !isSpot(S, ...cell)) { selected = null; renderSheet(); return; }
+  selected = t ? { tower: t } : { cell };
+  renderSheet();
+});
+// Dragging a finger along lays one tile per square, so a long road isn't 30 taps.
+canvas.addEventListener('pointermove', (ev) => { if (painting && S.phase === 'road') tryLay(ev); });
+window.addEventListener('pointerup', () => { painting = false; });
+window.addEventListener('pointercancel', () => { painting = false; });
+
+// ---------- bottom sheet ----------
+
+function el(tag, attrs = {}, kids = []) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'on') n.addEventListener('click', v);
+    else if (k === 'text') n.textContent = v;
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids) n.append(k);
+  return n;
+}
+
+// Pictures for the menus, from the art kit.
+const ICON = {
+  watch: 'tw-watch', signal: 'tw-signal', ballista: 'tw-ballista', upgrade: 'ic-b-smithy',
+  watch2: 'tw-watch2', signal2: 'tw-signal2', ballista2: 'tw-ballista2',
+  forge: 'tw-forge', cairn: 'tw-cairn', lamp: 'tw-lamp', forge2: 'tw-forge2', cairn2: 'tw-cairn2', lamp2: 'tw-lamp2',
+  garrison: 'tw-garrison', garrison2: 'tw-garrison2', musterroll: 'tw-garrison',
+  watch3a: 'tw-watch3a', watch3b: 'tw-watch3b', signal3a: 'tw-signal3a', signal3b: 'tw-signal3b', ballista3a: 'tw-ballista3a', ballista3b: 'tw-ballista3b', forge3a: 'tw-forge3a', forge3b: 'tw-forge3b', cairn3a: 'tw-cairn3a', cairn3b: 'tw-cairn3b', lamp3a: 'tw-lamp3a', lamp3b: 'tw-lamp3b', garrison3a: 'tw-garrison3a', garrison3b: 'tw-garrison3b',
+  forgeplans: 'tw-forge', cairnlore: 'tw-cairn', lamplighters: 'tw-lamp',
+  counting: 'ic-f-chest', smithy: 'ic-b-smithy', keepers: 'ic-f-fire', forgeyard: 'tw-forge', lamphall: 'tw-lamp', cross: 'ic-b-carpenter',
+  chest: 'ic-f-chest', mend: 'ic-f-fire', ground: 'hs-plot1', carpenters: 'ic-b-carpenter',
+  arrows: 'ic-b-smithy', oil: 'ic-b-watchfire', nets: 'ic-b-bell',
+  hammers: 'ic-b-carpenter', watchfires: 'ic-b-watchfire',
+};
+const icon = (k) => el('img', { class: 'oicon', src: `art/${ICON[k]}.webp`, alt: '' });
+
+function close() { selected = null; renderSheet(); }
+
+// ---------- numbers for towers ----------
+// Each measure a tower can have, worked out from its stats, with the largest any tower reaches
+// so bars compare across towers.
+const MEASURES = [
+  { k: 'dps', name: 'DPS', of: (d) => (d.men ? d.men * d.mdps : d.damage ? d.damage / d.cooldown + (d.burn ? d.burn.dps : 0) : 0), fmt: (v) => v.toFixed(1) },
+  { k: 'hit', name: 'Harm a hit', of: (d) => d.damage || 0, fmt: (v) => String(Math.round(v)) },
+  { k: 'rate', name: 'Shots a second', of: (d) => (d.cooldown && d.damage ? 1 / d.cooldown : 0), fmt: (v) => v.toFixed(2) },
+  { k: 'burn', name: 'Burn a second', of: (d) => (d.burn ? d.burn.dps : 0), fmt: (v) => String(Math.round(v)) },
+  { k: 'stun', name: 'Stun', of: (d) => d.stun || 0, fmt: (v) => v.toFixed(1) + 's' },
+  { k: 'men', name: 'Men on the road', of: (d) => d.men || 0, fmt: (v) => String(v) },
+  { k: 'slow', name: 'Slows by', of: (d) => d.slow || 0, fmt: (v) => Math.round(v * 100) + '%' },
+  { k: 'aura', name: 'Reload boost', of: (d) => d.aura || 0, fmt: (v) => Math.round(v * 100) + '%' },
+  { k: 'expose', name: 'Extra harm taken', of: (d) => d.expose || 0, fmt: (v) => Math.round(v * 100) + '%' },
+  { k: 'pierce', name: 'Passes through', of: (d) => (d.bolt ? d.pierce || 0 : 0), fmt: (v) => String(Math.round(v)) },
+  { k: 'splash', name: 'Burst size', of: (d) => d.splash || 0, fmt: (v) => String(Math.round(v)) },
+  { k: 'range', name: 'Reach', of: (d) => d.range || 0, fmt: (v) => String(Math.round(v)) },
+];
+const MEASURE_MAX = (() => {
+  const m = {};
+  for (const kind of Object.keys(TOWERS)) {
+    const lv = [{ kind, level: 1 }, { kind, level: 2 }, ...(TOWERS[kind].masters || []).map((_, path) => ({ kind, level: 3, path }))];
+    for (const t of lv) { const d = stats(t); for (const x of MEASURES) m[x.k] = Math.max(m[x.k] || 0, x.of(d)); }
+  }
+  return m;
+})();
+// The short card: DPS and Reach, plus only the one thing that sets the tower apart
+// (a stun, a slow, a reload boost or extra harm taken) when it has one.
+const SPECIAL = ['men', 'stun', 'slow', 'aura', 'expose'];
+function cardRows(before, after) {
+  const has = (x) => x.of(after) || (before && x.of(before));
+  const pick = (k) => MEASURES.find((x) => x.k === k);
+  const rows = [pick('dps'), pick('range')].filter(has);
+  const extra = SPECIAL.map(pick).find(has);
+  if (extra) rows.splice(1, 0, extra);
+  return rows;
+}
+// Bars for each measure: the grey part is what the tower has now, the gold part what it gains.
+function statBars(kind, before, after) {
+  const rows = cardRows(before, after);
+  return el('div', { class: 'statbars' }, rows.map((x) => {
+    const a = x.of(after), b = before ? x.of(before) : 0, max = MEASURE_MAX[x.k] || 1;
+    const lo = Math.min(a, b), gain = Math.max(0, a - b), loss = Math.max(0, b - a);
+    const diff = before && Math.abs(a - b) > 1e-6 ? ` (${a > b ? '+' : '−'}${x.fmt(Math.abs(a - b))})` : '';
+    return el('div', { class: 'srow' }, [
+      el('span', { class: 'sname', text: x.name }),
+      el('span', { class: 'strack' }, [
+        el('span', { class: 'sbase', style: `width:${(100 * (before ? lo : a)) / max}%` }),
+        ...(before && gain ? [el('span', { class: 'sgain', style: `width:${(100 * gain) / max}%` })] : []),
+        ...(before && loss ? [el('span', { class: 'sloss', style: `width:${(100 * loss) / max}%` })] : []),
+      ]),
+      el('span', { class: 'sval', text: before && diff ? `${x.fmt(b)} → ${x.fmt(a)}` : x.fmt(a) }),
+    ]);
+  }));
+}
+// Small pictures for the three aims: three walkers on the road towards the hearth (right),
+// with a ring round the one the tower picks.
+function aimIcon(a) {
+  const dots = a === 'strong' ? [[7, 3], [16, 6], [26, 3]] : [[6, 3.5], [16, 3.5], [26, 3.5]];
+  const pickAt = a === 'first' ? 2 : a === 'last' ? 0 : 1;
+  if (a === 'close') {
+    // A tower above the road, with a ring round the walker right under it.
+    const n = el('span', { class: 'aimicon' });
+    n.innerHTML = `<svg viewBox="-2 -6 36 24" width="36" height="24" aria-hidden="true"><path d="M1 13h28" stroke="currentColor" stroke-width="1.4" opacity=".45"/><rect x="13.5" y="0.5" width="5" height="5" fill="currentColor" opacity=".8"/>${dots.map(([x, r], i) => `<circle cx="${x}" cy="${12 - r}" r="${r - 0.6}" fill="currentColor" opacity="${i === 1 ? 1 : 0.45}"/>`).join('')}<circle cx="16" cy="9" r="5" fill="none" stroke="#c0563f" stroke-width="1.6"/></svg>`;
+    return n;
+  }
+  const svg = `<svg viewBox="-2 -6 36 24" width="36" height="24" aria-hidden="true"><path d="M1 13h28" stroke="currentColor" stroke-width="1.4" opacity=".45"/><path d="M27 10.5l3 2.5-3 2.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45"/>${dots.map(([x, r], i) => `<circle cx="${x}" cy="${9 - r}" r="${r}" fill="currentColor" opacity="${i === pickAt ? 1 : 0.45}"/>${i === pickAt ? `<circle cx="${x}" cy="${9 - r}" r="${r + 2.4}" fill="none" stroke="#c0563f" stroke-width="1.6"/>` : ''}`).join('')}</svg>`;
+  const n = el('span', { class: 'aimicon' });
+  n.innerHTML = svg;
+  return n;
+}
+
+// The master path card: both paths side by side, then the one picked alone, to confirm.
+let masterPick = null, pausedBeforeMaster = false;
+function showMasterCard(t) {
+  if (overlay.hidden) { pausedBeforeMaster = paused; setPaused(true); }
+  masterPick = null;
+  const now = stats(t, S);
+  const ups = nextUpgrades(S, t);
+  const done = () => { masterPick = null; overlay.hidden = true; setPaused(pausedBeforeMaster); renderSheet(); };
+  // Both paths side by side; the button on each upgrades the tower at once (Eric, 19 Dec: no second step).
+  const pathCard = (up, path) => {
+    const ok = canUpgrade(S, t, path);
+    return el('div', { class: 'pathcard' }, [
+      el('div', { class: 'pathhead' }, [icon(`${t.kind}3${path ? 'b' : 'a'}`), el('span', { class: 'otext' }, [
+        el('span', { class: 'oname', text: up.name }),
+        el('span', { class: 'ocost', text: `${up.cost} crowns${ok || up.cost <= S.crowns ? '' : ` · need ${up.cost - S.crowns} more`}` }),
+      ])]),
+      el('p', { class: 'oblurb', text: up.blurb + '.' }),
+      statBars(t.kind, now, stats({ ...t, level: 3, path }, S)),
+      el('button', { class: 'btn gold pathpick' + (ok ? '' : ' off'), ...(ok ? {} : { disabled: 'true' }), text: ok ? `Upgrade to ${up.name}` : `Need ${Math.max(0, up.cost - S.crowns)} more crowns`, on: () => {
+        if (upgrade(S, t, path)) { persist(); done(); }
+      } }),
+    ]);
+  };
+  const name = TOWERS[t.kind].name;
+  overlay.replaceChildren(dialog({
+    cls: 'wide-panel masterpanel', kicker: 'A master path is for good', title: `Upgrade the ${name.toLowerCase()}`, close: done,
+    body: [
+      el('p', { class: 'gnote', text: 'Pick one of two. The other path closes for this tower, unless you demolish it and build again.' }),
+      el('div', { class: 'paths' }, ups.map((up, path) => pathCard(up, path))),
+    ],
+    foot: [el('button', { class: 'primary', text: 'Not now', on: done })],
+  }));
+  overlay.hidden = false;
+}
+
+// The menu that sits beside the ring or tower that was tapped.
+// The ring menu, Kingdom Rush style: round buttons around the tapped spot, and a small card
+// beside the ring with what the picked button does. Building and upgrading take two taps:
+// the spot or tower, then the button (a tower to build is picked first, then tapped again).
+const RING_R = 68; // CSS px from the centre of the spot to the centre of each button
+const price = (n, ok = true) => el('span', { class: 'price' + (ok ? '' : ' short') }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(n) })]);
+function ringButton(cls, angle, kids, on, label) {
+  const a = (angle * Math.PI) / 180;
+  return el('button', { class: cls + ' rbtn', style: `left:${RING_R + Math.cos(a) * RING_R}px;top:${RING_R + Math.sin(a) * RING_R}px`, 'aria-label': label, on }, kids);
+}
+// The ring rebuilds whenever crowns or an ability's wait change; only its first showing for a
+// spot or tower plays the pop-in, so a refresh during a wave doesn't flash the buttons again.
+let popKey = null;
+function renderPop() {
+  pop.replaceChildren();
+  if (!selected) { pop.hidden = true; popKey = null; return; }
+  pop.hidden = false;
+  const key = selected.cell ? 'c' + selected.cell.join(',') : selected.tower ? 't' + S.towers.indexOf(selected.tower) : 'x';
+  pop.classList.toggle('calm', key === popKey);
+  popKey = key;
+  pop.classList.toggle('build', !!selected.cell);
+  const ring = el('div', { class: 'ring' });
+  const card = el('div', { class: 'rcard' });
+  pop.append(ring, card);
+  if (selected.cell) {
+    const [c, r] = selected.cell;
+    const kinds = Object.keys(TOWERS).filter((k) => S.unlocked[k]);
+    const pick = selected.pick && kinds.includes(selected.pick) ? selected.pick : null;
+    kinds.forEach((kind, i) => {
+      const def = TOWERS[kind];
+      const ok = canBuild(S, c, r, kind);
+      const cost = towerCost(S, kind);
+      const picked = kind === pick;
+      ring.append(ringButton('opt tile' + (ok ? '' : ' off') + (picked ? ' picked' : ''), -90 + (360 * i) / kinds.length, [
+        icon(kind),
+        el('span', { class: 'oname', text: def.name }),
+        picked && ok ? el('span', { class: 'rok', 'aria-hidden': 'true' }) : price(cost || 'Free', ok),
+      ], () => {
+        if (selected.pick === kind) { if (build(S, c, r, kind)) close(); return; }
+        selected.pick = kind;
+        renderPop();
+      }, `${def.name}, ${cost ? cost + ' crowns' : 'free'}${picked ? '. Tap again to build' : ''}`));
+    });
+    if (pick) {
+      const ok = canBuild(S, c, r, pick);
+      card.append(
+        el('p', { class: 'otitle', text: TOWERS[pick].name }),
+        el('p', { class: 'oblurb', text: TOWERS[pick].blurb + '.' }),
+        statBars(pick, null, stats({ kind: pick, level: 1 }, S)),
+        el('p', { class: 'ohint' + (ok ? ' go' : ' short'), text: ok ? 'Tap it again to build.' : `You need ${towerCost(S, pick) - S.crowns} more crowns.` }),
+      );
+    } else {
+      card.append(el('p', { class: 'ohint', text: 'Pick a tower to see what it does.' }));
+    }
+  } else {
+    const t = selected.tower;
+    const def = stats(t, S);
+    const named = t.level > 2 ? masterOf(t).name : t.level > 1 ? TOWERS[t.kind].upgrade.name : '';
+    const ups = nextUpgrades(S, t);
+    const master = t.level === 2 && ups.length > 1;
+    // Top: upgrade it. A plain upgrade goes at once; the two master paths open their own card,
+    // because that choice lasts.
+    if (master) {
+      const cheapest = Math.min(...ups.map((u) => u.cost));
+      ring.append(ringButton('opt master-open' + (S.crowns >= cheapest ? ' ready' : ''), -90, [
+        el('span', { class: 'rstar', text: '★' }), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
+      ], () => showMasterCard(t), 'Choose a master path'));
+    } else if (ups.length) {
+      const up = ups[0], ok = canUpgrade(S, t, 0);
+      ring.append(ringButton('opt up' + (ok ? ' ready' : ' off'), -90, [
+        up.mastery ? el('span', { class: 'rstar', text: '✦' }) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
+      ], () => { if (upgrade(S, t, 0)) renderPop(); }, `${up.mastery ? up.name : 'Upgrade to ' + up.name}, ${up.cost} crowns`));
+    }
+    // Right: what it aims at. Each tap moves to the next aim.
+    if (AIMED[t.kind]) {
+      const now = aimOf(t), keys = Object.keys(AIMS);
+      ring.append(ringButton('aimchip', 0, [aimIcon(now), el('span', { class: 'aimtext', text: AIMS[now].short || AIMS[now].name })], () => {
+        setAim(t, keys[(keys.indexOf(now) + 1) % keys.length]); persist(); renderPop();
+      }, `Aims at ${AIMS[now].name.toLowerCase()}. Tap to change`));
+    }
+    // Left: the master tower's ability, used on a tap during a wave, then a wait.
+    if (hasAbility(t)) {
+      const ab = ABILITIES[t.kind], ready = abilityReady(S, t), left = Math.ceil(abilityLeft(S, t));
+      ring.append(ringButton('opt ability' + (ready ? ' ready' : ' off'), 180, [
+        el('span', { class: 'rstar', text: '✸' }), el('span', { class: 'oname', text: ab.name }),
+        el('span', { class: 'ocost', text: ready ? 'Ready' : S.phase !== 'wave' ? 'In a wave' : `${left}s` }),
+      ], () => { if (useAbility(S, t)) { abilityShown = null; renderPop(); } }, `${ab.name}: ${ab.blurb}. ${ready ? 'Ready' : S.phase !== 'wave' ? 'Used during a wave' : left + ' seconds to wait'}`));
+    }
+    // Bottom: demolish. Small, and it asks for a second tap so a stray tap never loses a tower.
+    const armed = selected.demolish === t;
+    ring.append(ringButton('demolish' + (armed ? ' armed' : ''), 90, [
+      el('span', { class: 'dx', text: armed ? 'Sure' : S.freeMove ? 'Move' : '✕' }), el('span', { class: 'ocost', text: `+${pullDownRefund(t, S)}` }),
+    ], () => {
+      if (!armed && !S.freeMove) { selected.demolish = t; renderPop(); return; }
+      if (pullDown(S, t)) close();
+    }, armed ? 'Tap again to demolish' : S.freeMove ? 'Move it, for all it cost' : 'Demolish'));
+    // The card: name, what it does, DPS and Reach (gold shows what the next upgrade adds).
+    const nextUp = !master && ups.length === 1 ? stats({ ...t, level: t.level + 1, path: 0 }, S) : null;
+    card.append(
+      el('p', { class: 'otitle', text: def.name + (named ? ' · ' + named : '') }),
+      el('p', { class: 'oblurb', text: (t.level > 2 ? masterOf(t).blurb : TOWERS[t.kind].blurb) + '.' }),
+      nextUp ? statBars(t.kind, stats(t, S), nextUp) : statBars(t.kind, null, stats(t, S)),
+      ...(hasAbility(t) ? [el('p', { class: 'oability' }, [el('b', { text: ABILITIES[t.kind].name + ': ' }), el('span', { text: ABILITIES[t.kind].blurb + '.' })])] : t.level === 2 && ABILITIES[t.kind] ? [el('p', { class: 'oability later', text: `At master level it learns ${ABILITIES[t.kind].name}.` })] : []),
+      ...(!PASSIVE[t.kind] ? [el('p', { class: 'tally', text: `This year: turned back ${t.kills || 0}, ${Math.round(t.dealt || 0)} harm done` })] : []),
+      ...(armed ? [el('p', { class: 'ohint short', text: `Tap ✕ again to demolish it for ${pullDownRefund(t, S)} crowns.` })]
+        : !ups.length && t.level === 2 && TOWERS[t.kind].masters ? [el('p', { class: 'ohint', text: 'A master path opens for it from Goldturn on.' })]
+        : !ups.length ? [el('p', { class: 'ohint', text: 'Fully upgraded.' })] : []),
+    );
+  }
+  placePop();
+}
+
+// The size the menus and bars are drawn at: larger on tablets and computers with room to spare.
+function uiZoom() {
+  if (typeof window === 'undefined' || !window.innerWidth) return 1;
+  const short = Math.min(window.innerWidth, window.innerHeight), long = Math.max(window.innerWidth, window.innerHeight);
+  return short >= 1000 && long >= 1600 ? 1.35 : short >= 760 && long >= 1000 ? 1.2 : 1;
+}
+function placePop() {
+  if (pop.hidden || !selected) return;
+  const [wx, wy] = selected.tower ? [selected.tower.x, selected.tower.y] : cellCenter(...selected.cell);
+  let [sx, sy] = toScreen(wx, wy);
+  // On big screens the menus are drawn larger (CSS zoom, see --ui); work in screen pixels here.
+  const z = uiZoom(), R = (RING_R + 34) * z;
+  // The ring stays on screen, sliding in from an edge if the spot is close to one.
+  sx = Math.max(R + 4, Math.min(vw - R - 4, sx));
+  sy = Math.max(R + 4, Math.min(vh - R - 4, sy));
+  pop.style.left = (sx - RING_R * z) / z + 'px';
+  pop.style.top = (sy - RING_R * z) / z + 'px';
+  // The card goes below the ring if there's room, else above, else beside it.
+  const card = pop.querySelector ? pop.querySelector('.rcard') : null;
+  if (!card) return;
+  const cw = (card.offsetWidth || 230) * z, ch = (card.offsetHeight || 110) * z;
+  let place = 'below';
+  if (sy + R + ch > vh - 8) place = sy - R - ch >= 8 ? 'above' : sx + R + cw <= vw - 8 ? 'right' : 'left';
+  pop.dataset.card = place;
+  // Keep the card on screen sideways.
+  const half = cw / 2;
+  const shift = place === 'below' || place === 'above' ? Math.max(8 + half - sx, Math.min(0, vw - 8 - half - sx)) : 0;
+  card.style.setProperty('--shift', shift / z + 'px');
+}
+
+function renderSheet() {
+  renderSheetBody();
+  if (measureRoom()) resize();
+}
+function renderSheetBody() {
+  renderPop();
+  sheet.replaceChildren();
+  if (S.phase === 'road') {
+    const left = tilesLeft(S);
+    sheet.append(
+      el('p', { class: 'hint', text: S.road.length === 1
+        ? `Lay the road from the gate to the hearth. Tap or drag across the lit squares. A longer road gives you more time to shoot; every tile you don't use pays ${ROAD.refund} crowns.`
+        : `${left} tiles left, worth ${left * ROAD.refund} crowns if you reach the hearth with them.` }),
+      el('div', { class: 'row' }, [
+        el('button', { class: 'ghost', text: 'Undo', on: () => { undoTile(S); renderSheet(); } }),
+        el('button', { class: 'ghost', text: 'Start over', on: () => { clearRoad(S); renderSheet(); } }),
+      ]),
+    );
+  } else if (S.phase === 'prep') {
+    const spare = S.refund / ROAD.refund;
+    const intro = S.wave === 0 && S.mode === 'road' ? `Road laid: ${S.road.length} tiles, ${spare} spare paid ${S.refund} crowns. ` : '';
+    const free = (S.freeTower ? ' Your next tower is free.' : '') + (S.freeMove ? ` The road has moved${S.movedBack ? `, and ${S.movedBack} crowns came back from towers in its way` : ''}. Until the first wave, Move it pays back all a tower cost.` : '');
+    sheet.append(
+      el('p', { class: 'hint', text: aiming === 'hero' ? `Tap the road where ${heroFirst()} should stand.` : aiming ? `Tap the road to use ${SPELLS[aiming].name}.` : selected ? 'Tap anywhere else to close.'
+        : `${intro}Next: ${wavePreview(S.wave)}.${free}${S.towers.length ? '' : ` Tap ${S.openGround ? 'an empty square' : 'a ring'} to build.`}` }),
+      nextWavePanel(S.wave),
+      el('button', { class: 'primary go', text: 'Send the wave', on: () => { logWaveStart(); startWave(S); close(); } }),
+    );
+  } else if (S.phase === 'wave') {
+    sheet.append(el('p', { class: 'hint', text: aiming === 'hero' ? `Tap the road where ${heroFirst()} should stand. Tap the hero's button again to stay put.` : aiming ? `Tap the road to use ${SPELLS[aiming].name}. Tap its button again to put it away.` : `On the road: ${wavePreview(S.wave, true)}.` }));
+    if (canCallEarly(S)) {
+      sheet.append(el('button', { class: 'ghost early', text: `Call wave ${S.wave + 2} now: +${seasonOf(S).waveBonus + earlyBonus(S)} crowns, skips the market`,
+        on: () => { logWaveEnd('called the next wave early'); if (callEarly(S)) { logWaveStart(); renderSheet(); } } }));
+    }
+  }
+}
+
+// The next wave as faces: a portrait for each kind of foe with how many come, the boss first
+// and larger, and "New" on any not met before.
+function nextWavePanel(i) {
+  const w = seasonOf(S).waves[i];
+  if (!w) return el('span');
+  const count = {};
+  for (const [type, n] of w.groups) count[type] = (count[type] || 0) + n;
+  const types = Object.keys(count).sort((a, b) => (ENEMIES[b].boss ? 1 : 0) - (ENEMIES[a].boss ? 1 : 0));
+  return el('div', { class: 'nextwave', 'aria-label': `Next wave: ${wavePreview(i, true)}` }, types.map((type) => {
+    const boss = !!ENEMIES[type].boss;
+    return el('span', { class: 'nwchip' + (boss ? ' boss' : '') }, [
+      portrait(type, boss ? 46 : 36),
+      el('span', { class: 'nwcount', text: boss ? 'Boss' : '×' + count[type] }),
+      ...(!HAM.seen[type] ? [el('span', { class: 'nwnew', text: 'New' })] : []),
+    ]);
+  }));
+}
+
+// ---------- the guided first wave ----------
+// On a first game, arrows walk the player through it: a ring, the watch post, Build, Send,
+// then the hearth and the speed button once the wave is out. Skippable; never shown again once done.
+const COACH_TEXT = {
+  ring: 'Tap this ring to build a tower beside the road.',
+  pick: 'The watch post shoots arrows at the foe in front. Tap it.',
+  build: 'Tap it again to build. It costs 40 of your crowns.',
+  send: 'Good. Build another if you like, then send the wave.',
+  hearth: 'Foes walk to the hearth. Each one that gets there puts out an ember.',
+  speed: 'Tap 1x to speed things up, or pause any time.',
+};
+const coachOn = () => !TIPS.coached && !TIPS.off && !TIPS.seen.send && S.mode === 'season' && S.season === 0 && S.wave === 0 && !S.night;
+let coachRing = null, coachKey = '', coachEl = null;
+function coachStep() {
+  if (!coachOn() || !overlay.hidden || paused) return null;
+  if (S.phase === 'prep') {
+    if (!S.towers.length) {
+      if (!selected) return 'ring';
+      if (selected.cell && !selected.pick) return 'pick';
+      if (selected.cell && selected.pick) return 'build';
+      return null;
+    }
+    return selected ? null : 'send';
+  }
+  if (S.phase === 'wave') return S.waveTime < 6 ? 'hearth' : S.waveTime < 12 ? 'speed' : null;
+  return null;
+}
+// The ring that covers the most road for a watch post, which is where the arrow points first.
+function bestRing() {
+  if (coachRing && !towerAt(S, ...coachRing)) return coachRing;
+  let best = null, bestN = -1;
+  const reach = TOWERS.watch.range;
+  for (const k of S.spots) {
+    const [c, r] = k.split(',').map(Number);
+    if (!canBuild(S, c, r, 'watch') && towerAt(S, c, r)) continue;
+    const [x, y] = cellCenter(c, r);
+    let n = 0;
+    for (let d = 0; d < S.path.len; d += 10) { const [px, py] = pointAt(S, d); if (Math.hypot(px - x, py - y) <= reach) n++; }
+    if (n > bestN) { bestN = n; best = [c, r]; }
+  }
+  coachRing = best;
+  return best;
+}
+function coachTarget(step) {
+  if (step === 'ring') { const r = bestRing(); return r ? { world: cellCenter(...r) } : null; }
+  if (step === 'hearth') { const [x, y] = pointAt(S, S.path.len); return { world: [x, y] }; }
+  const q = (sel, root = document) => (root.querySelector ? root.querySelector(sel) : null);
+  if (step === 'pick') return { dom: q('#pop .opt.tile') };
+  if (step === 'build') return { dom: q('#pop .opt.tile.picked') };
+  if (step === 'send') return { dom: q('#sheet button.primary') };
+  if (step === 'speed') return { dom: speedBtn };
+  return null;
+}
+function runCoach() {
+  const step = coachStep();
+  if (S.phase === 'market' && !TIPS.coached && S.season === 0 && S.wave <= 1 && TIPS.seen) { TIPS.coached = true; store.set(TIPS_KEY, TIPS); }
+  const prev = document.querySelector ? document.querySelectorAll('.coachme') : [];
+  const tgt = step ? coachTarget(step) : null;
+  for (const n of prev) if (!tgt || n !== tgt.dom) n.classList.remove('coachme');
+  if (step && !coachEl && !(document.body && document.body.append)) return;
+  if (!step || !tgt) { if (coachEl) { coachEl.remove(); coachEl = null; coachKey = ''; } return; }
+  if (tgt.dom && tgt.dom.classList && tgt.dom.classList.add) tgt.dom.classList.add('coachme');
+  if (typeof window !== 'undefined' && window.dtrView) window.dtrView.coachAt = tgt.world ? toScreen(...tgt.world) : null; // read by the tests
+  if (!document.body || !document.body.append) return;
+  if (coachKey !== step) {
+    if (coachEl) coachEl.remove();
+    coachKey = step;
+    coachEl = el('div', { id: 'coach', role: 'status' }, [
+      el('p', { text: COACH_TEXT[step] }),
+      el('button', { class: 'quiet', text: 'Skip the guide', on: () => { TIPS.coached = true; store.set(TIPS_KEY, TIPS); runCoach(); } }),
+    ]);
+    document.body.append(coachEl);
+  }
+  // Beside the target: above it if there's room, else below; on screen either way.
+  let x, y, below;
+  if (tgt.world) { [x, y] = toScreen(...tgt.world); const off = 44 * scale; below = y - off - 90 < topRoom; y = below ? y + off : y - off; }
+  else if (tgt.dom && tgt.dom.getBoundingClientRect) { const r = tgt.dom.getBoundingClientRect(); x = r.left + r.width / 2; below = r.top < vh / 2; y = below ? r.bottom + 14 : r.top - 14; }
+  else return;
+  const w = coachEl.offsetWidth || 240, h = coachEl.offsetHeight || 70;
+  if (step === 'pick' || step === 'build') { // keep clear of the menu: to the side of it
+    const pr = pop.getBoundingClientRect ? pop.getBoundingClientRect() : null;
+    if (pr) {
+      const ty = tgt.dom && tgt.dom.getBoundingClientRect ? tgt.dom.getBoundingClientRect().top : pr.top;
+      if (pr.right + 12 + w <= vw - 8) { x = pr.right + 12 + w / 2; y = ty; below = true; }
+      else if (pr.left - 12 - w >= 8) { x = pr.left - 12 - w / 2; y = ty; below = true; }
+      else { x = pr.left + pr.width / 2; below = pr.bottom + 12 + h <= vh - 8; y = below ? pr.bottom + 12 : pr.top - 12; } // a phone: under the menu, or over it
+    }
+  }
+  const left = Math.max(8, Math.min(vw - w - 8, x - w / 2));
+  const top = Math.max(8, Math.min(vh - h - 8, below ? y : y - h));
+  coachEl.style.left = left + 'px'; coachEl.style.top = top + 'px';
+}
+// A gold arrow bobbing over the ring or the hearth the guide points at.
+function drawCoachArrow() {
+  const step = coachStep();
+  if (step !== 'ring' && step !== 'hearth') return;
+  const tgt = coachTarget(step);
+  if (!tgt || !tgt.world) return;
+  const [x, y] = tgt.world, b = Math.sin(performance.now() / 180) * 4;
+  upright(x, y, () => {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(240,190,80,0.9)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x, y + 6, 18 + (b + 4) * 0.8, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#f0c050'; ctx.strokeStyle = '#5a3a10'; ctx.lineWidth = 2;
+    const t = y - 30 + b;
+    ctx.beginPath(); ctx.moveTo(x, t + 14); ctx.lineTo(x - 11, t); ctx.lineTo(x - 4, t); ctx.lineTo(x - 4, t - 12); ctx.lineTo(x + 4, t - 12); ctx.lineTo(x + 4, t); ctx.lineTo(x + 11, t); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  });
+}
+
+// "12 Processed and 6 deserters", in words for the bottom bar.
+function wavePreview(i, short) {
+  const w = seasonOf(S).waves[i];
+  const list = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0]);
+  const has = (type) => w.groups.some(([t]) => t === type);
+  const parts = w.groups.filter(([type]) => !ENEMIES[type].boss).map(([type, n]) => `${n} ${ENEMIES[type].plural}`);
+  const notes = [];
+  if (short) return w.boss ? `${ENEMIES[w.boss].name}, with ${list(parts)}` : list(parts);
+  if (has('deserter')) notes.push('deserters steal crowns');
+  if (has('auger') && S.season === 1 && S.wave < 2) notes.push('Augers fly over stretches of road, and signal bursts miss them in the air');
+  if (w.boss === 'greatauger') notes.push('it calls more Augers as it comes');
+  if (has('golem') && S.season === 2 && S.wave < 2) notes.push('golems shrug off light arrows; bolts break stone');
+  if (w.boss === 'dreid') notes.push('Dreid calls up golems on the way');
+  if (w.boss === 'vile') notes.push('Vile calls the Processed on the way');
+  if (S.season === 3 && S.wave === 0 && !S.buffs.warm) notes.push('the cold slows every tower');
+  return (w.boss ? `${ENEMIES[w.boss].name}, with ${list(parts)}` : list(parts)) + (notes.length ? ` (${notes.join('; ')})` : '');
+}
+
+// Between waves: pick one of three.
+function showMarket() {
+  selected = null;
+  renderPop();
+  const held = S.wave; // waves held so far
+  overlay.replaceChildren(
+    el('div', { class: 'panel' }, [
+      el('p', { class: 'kicker', text: S.night && held === 0
+        ? `${nightSeason(S.night - 1).name} held · ${seasonOf(S).name} comes`
+        : `${seasonOf(S).name} · wave ${held} of ${waves()} held` }),
+      el('h1', { text: 'The market' }),
+      el('p', { class: 'narr', text: 'Hmm. A cart has come up the road behind them, as carts do. Take one thing. Choose.' }),
+      el('div', { class: 'offers' }, S.offers.map((k) => el('button', { class: 'offer', on: () => {
+        if (pickOffer(S, k)) { logLine(`  market: ${OFFERS[k].name}`); overlay.hidden = true; renderSheet(); }
+      } }, [
+        icon(k),
+        el('span', { class: 'otext' }, [
+          el('span', { class: 'oname', text: OFFERS[k].name }),
+          el('span', { class: 'oblurb', text: OFFERS[k].blurb }),
+        ]),
+      ]))),
+    ]),
+  );
+  overlay.hidden = false;
+  sheet.replaceChildren();
+}
+
+// Before the boss wave. Ouldeon's lines here are drafts.
+const BOSS_CARD = {
+  breck: {
+    portrait: 'art/pt-breck.webp',
+    narr: 'Hmm. Lord Breck has heard your little crossing pays. He has come for his cut, and he has brought the men who ran from Wellon. He will not fall here, but he can be sent home. Hold.',
+    stats: 'If he reaches the hearth he puts out 5 embers and takes 60 crowns.',
+  },
+  greatauger: {
+    portrait: 'art/pt-greatauger.webp',
+    narr: 'Hmm. A great brown Auger, the kind that serves Vile, is coming down out of the hills with a flight behind it. It calls more as it walks, and now and then it flies. You will not end it here. Turn it back.',
+    stats: 'If it reaches the hearth it puts out 5 embers. Every 7 seconds it calls two more Augers.',
+  },
+  dreid: {
+    portrait: 'art/pt-dreid.webp',
+    narr: 'Hmm. Dreid has come down from the iron hills in person, and the stone walks alongside. Arrows will not trouble Dreid much. Bolts will. Dreid cannot be ended here. Turn Dreid back.',
+    stats: 'Reaching the hearth puts out 6 embers. Every 9 seconds Dreid calls up a stone golem. Each hit loses 2 to Dreid\'s armour.',
+  },
+  vile: {
+    portrait: 'art/pt-vile.webp',
+    narr: 'Hmm. So. Vile. The cold came first, or Vile did. The eight are far from here, and Vile is not. No one here will end that. Send Vile back into the dark, and the year is yours.',
+    stats: 'Reaching the hearth puts out 10 embers. Every 6 seconds Vile calls three Processed. Each hit loses 5 to the dark armour.',
+  },
+};
+function showBossCard() {
+  const boss = seasonOf(S).waves[S.wave].boss;
+  const card = BOSS_CARD[boss];
+  overlay.replaceChildren(
+    el('div', { class: 'panel slate' }, [
+      el('p', { class: 'kicker', text: `${seasonOf(S).name} · final wave` }),
+      ...(card.portrait ? [el('img', { class: 'portrait', src: card.portrait, alt: '' })] : []),
+      el('h1', { text: ENEMIES[boss].name }),
+      el('p', { class: 'narr', text: S.night
+        ? `Hmm. ${ENEMIES[boss].name} again, out of the dark, and stronger than before. It ends no sooner this time. Turn it back once more.`
+        : card.narr }),
+      el('p', { class: 'stats', text: card.stats + (S.night ? ` In the Long Night it comes back with ${seasonOf(S).bossHp} hit points.` : '') }),
+      el('button', { class: 'primary', text: 'Hold', on: () => { overlay.hidden = true; renderSheet(); } }),
+    ]),
+  );
+  overlay.hidden = false;
+}
+
+// A season held, the next one coming. The towers stay where they stand.
+const SEASON_END = {
+  Greenrise: (off) => (off
+    ? 'Hmm. Breck rode home lighter than he came. The fields go gold now, and something with wings has noticed. Your towers stay where you put them. Onward.'
+    : 'Hmm. Breck got his cut, and still the hearth burns. The fields go gold now, and something with wings has noticed. Onward.'),
+  Goldturn: (off) => (off
+    ? 'Hmm. The great Auger went back to the hills with fewer friends. The gold is in. Now the forges in the hills are lit, and stone is walking. Onward.'
+    : 'Hmm. The Auger got through, and still the hearth burns. The gold is in. Now the forges in the hills are lit, and stone is walking. Onward.'),
+  Ironmonth: (off) => (off
+    ? 'Hmm. Dreid turned back, and the stone went too. The first snow is on the road. Whatever comes now comes in the cold. Onward.'
+    : 'Hmm. Dreid walked on past, and still the hearth burns. The first snow is on the road. Whatever comes now comes in the cold. Onward.'),
+};
+// The season recap: three counters that count up, and a bar for each wave that grows in turn.
+// Each bar is the enemies that came; the green part is those turned back; red marks are embers lost.
+function recapGraphic(title) {
+  const rc = (S.recap || []).filter((x) => x.how !== undefined);
+  if (!rc.length) return [];
+  const turned = rc.reduce((a, x) => a + x.turned, 0), lost = rc.reduce((a, x) => a + x.lost, 0);
+  const most = Math.max(...rc.map((x) => x.came), 1);
+  const best = S.towers.filter((x) => !PASSIVE[x.kind]).sort((a, b) => (b.kills || 0) - (a.kills || 0))[0];
+  const counter = (n, label, cls) => el('div', { class: 'rcount ' + cls }, [el('b', { 'data-count': String(n), text: '0' }), el('span', { text: label })]);
+  return [el('div', { class: 'recap' }, [
+    el('p', { class: 'recaptitle', text: title }),
+    el('div', { class: 'rcounts' }, [
+      counter(turned, 'turned back', 'good'),
+      counter(lost, lost === 1 ? 'ember lost' : 'embers lost', lost ? 'bad' : 'good'),
+      counter(S.crowns, 'crowns in hand', 'gold'),
+    ]),
+    el('div', { class: 'rbars', role: 'img', 'aria-label': rc.map((x) => `Wave ${x.w + 1}: ${x.turned} of ${x.came} turned back, ${x.lost} embers lost`).join('. ') },
+      rc.map((x, i) => el('div', { class: 'rcol', style: `--d:${0.25 + i * 0.18}s` }, [
+        el('span', { class: 'rlost', text: x.lost ? '−' + x.lost : '' }),
+        el('span', { class: 'rbar', style: `height:${Math.max(8, (100 * x.came) / most)}%` }, [
+          el('span', { class: 'rfill', style: `height:${x.came ? (100 * x.turned) / x.came : 100}%` }),
+        ]),
+        el('span', { class: 'rlabel', text: x.boss ? 'Boss' : `W${x.w + 1}` }),
+      ]))),
+    ...(best && best.kills ? [el('p', { class: 'rbest', text: `Best tower this year: ${best.level > 2 ? masterOf(best).name : TOWERS[best.kind].name}, ${best.kills} turned back` })] : []),
+  ])];
+}
+// Counts the recap's numbers up from 0 once the card is on screen.
+function countUp() {
+  const nums = [];
+  const walk = (n) => { if (n.attrs && n.attrs['data-count'] !== undefined) nums.push(n); (n.children || []).forEach(walk); };
+  if (overlay.querySelectorAll) overlay.querySelectorAll('[data-count]').forEach((n) => nums.push(n)); else walk(overlay);
+  const target = nums.map((n) => Number(n.getAttribute ? n.getAttribute('data-count') : n.attrs['data-count']) || 0);
+  const reduce = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
+  let step = reduce ? 20 : 0;
+  const tick = () => {
+    step++;
+    const k = Math.min(1, step / 20), e = 1 - (1 - k) ** 3;
+    nums.forEach((n, i) => { n.textContent = String(Math.round(target[i] * e)); });
+    if (k < 1) setTimeout(tick, 40);
+  };
+  setTimeout(tick, 200);
+}
+
+// Talent points come when a season is held, so the season's end offers them right there:
+// what's learned now counts from the next season on (the run's talents are read again).
+function seasonTalents() {
+  showTalents(() => { S.tal = { ...(perks(HAM).tal || {}) }; persist(); showSeasonEnd(true); });
+}
+function showSeasonEnd(back = false) {
+  const held = seasonOf(S);
+  const pts = pointsOf(HAM);
+  const next = SEASONS[S.season + 1];
+  overlay.replaceChildren(
+    el('div', { class: 'panel' }, [
+      el('p', { class: 'kicker', text: `${held.name} is over` }),
+      el('h1', { text: `${held.name} holds` }),
+      seasonStars(),
+      el('p', { class: 'narr', text: (SEASON_END[held.name] || (() => 'Hmm. One season held. Onward.'))(S.bossOff) }),
+      ...recapGraphic(`${held.name}, wave by wave`),
+      el('p', { class: 'stats', text: `${S.embers} ${S.embers === 1 ? "ember" : "embers"} left. ${next.name} brings +${next.startBonus} crowns and mends ${next.mend} embers${next.newGround ? `, and clears ${next.newGround} new places to build` : ''}.` }),
+      ...(S.mode === 'season' ? [el('p', { class: 'stats roadnote', text: `The road takes a new line in ${next.name}. Towers where it runs are paid back in full, and until the first wave you can move any tower for all it cost.` })] : []),
+      ...(pts > 0 ? [el('button', { class: 'btn gold talnow', text: `Spend ${pts === 1 ? 'your talent point' : `${pts} talent points`}`, on: seasonTalents })] : []),
+      el('button', { class: 'primary go', text: `Into ${next.name}`, on: () => { nextSeason(S); persist(); scene(SEASON_SCENES[S.season], () => { overlay.hidden = true; renderSheet(); }); } }),
+    ]),
+  );
+  overlay.hidden = false;
+  if (S.levelUp > 0 && !back) sound.fromEvents([{ type: 'levelup' }]);
+  countUp();
+}
+
+// The stars this season won, popping in one by one, with what earns them.
+function seasonStars() {
+  const n = (S.stars || [])[S.season] || 0;
+  const lost = S.seasonLost || 0;
+  return el('div', { class: 'sstars' }, [
+    el('p', { class: 'sstarrow', 'aria-label': `${n} of 3 stars` }, [0, 1, 2].map((i) => el('span', { class: 'sstar' + (i < n ? ' won' : ''), style: `animation-delay:${0.25 + i * 0.3}s`, text: '★' }))),
+    el('p', { class: 'small', text: lost ? `${lost} ${lost === 1 ? 'ember' : 'embers'} lost this season. Three stars for none lost, two for three or fewer.` : 'Not one ember lost this season.' }),
+  ]);
+}
+
+// The tower that turned back the most this run, for the end card.
+function bestTower() {
+  const t = S.towers.filter((x) => !PASSIVE[x.kind]).sort((a, b) => (b.kills || 0) - (a.kills || 0) || (b.dealt || 0) - (a.dealt || 0))[0];
+  if (!t || !t.kills) return [];
+  const name = t.level > 2 ? masterOf(t).name : TOWERS[t.kind].name;
+  return [el('p', { class: 'stats', text: `Best tower: ${name}, which turned back ${t.kills}.` })];
+}
+
+function showEnd() {
+  const won = S.phase === 'won';
+  const sn = seasonOf(S);
+  if (S.mode === 'season' && !S.banked) {
+    S.banked = true;
+    S.keptHome = S.replay !== undefined ? 0 : keptHome(S);
+    S.brought = bankRun(HAM, S);
+    store.set(HAMLET_KEY, HAM);
+    store.set(RUN_KEY, null);
+    lastSave = '';
+  }
+  const nightLost = !won && S.night;
+  const replayed = won && S.replay !== undefined;
+  const home = S.mode === 'season'
+    ? [el('p', { class: 'stats', text: `You bring ${S.brought || 0} crowns home to the hamlet${S.keptHome ? `, ${S.keptHome} of them from what was left in hand` : ''}, and ${Math.max(0, S.renownGot || 0)} renown.` }),
+      ...(S.levelUp > 0 ? [el('p', { class: 'levelup', text: `The hamlet reaches level ${levelOf(HAM).lv}: ${S.levelUp === 1 ? 'a talent point' : `${S.levelUp} talent points`} to spend.` })] : [])]
+    : [];
+  const buttons = [];
+  if (canGoOn(S)) {
+    buttons.push(el('button', { class: 'primary', text: 'Go on into the Long Night', on: () => {
+      markBanked(S);
+      S.banked = false;
+      goOn(S);
+      overlay.hidden = true;
+      selected = null;
+      renderSheet();
+      persist();
+    } }));
+  }
+  // The hamlet is where talent points are spent, so the way there says how many wait.
+  const ptsNow = pointsOf(HAM);
+  const homeText = S.mode !== 'season' ? 'Play again' : ptsNow > 0 ? `To the hamlet: ${ptsNow === 1 ? '1 talent point' : ptsNow + ' talent points'} to spend` : 'To the hamlet';
+  buttons.push(el('button', { class: canGoOn(S) ? (ptsNow > 0 ? 'btn gold' : 'btn') : 'primary', text: homeText, on: S.mode === 'season' ? showHamlet : restart }));
+  overlay.replaceChildren(
+    el('div', { class: 'panel' }, [
+      el('p', { class: 'kicker', text: replayed ? `${sn.name}, played again` : won ? 'The year is over' : `Fell in ${sn.name}, wave ${S.wave + 1} of ${waves()}` }),
+      el('h1', { text: replayed ? `${sn.name} holds` : won ? 'The year holds' : nightLost ? 'The night wins' : 'The hearth is out' }),
+      ...(replayed ? [seasonStars(), el('p', { class: 'small', text: `Your best in ${sn.name}: ${(HAM.stars || [])[S.season] || 0} of 3 stars.` })] : []),
+      el('p', { class: 'narr', text: replayed ? 'Hmm. Once more down the same road, and it held. The hamlet remembers the best of it.' : won
+        ? (S.bossOff
+          ? 'Hmm. Vile went back into the dark, and the snow is only snow again. A whole year, and the hearth never went out. Greenrise comes round. Again.'
+          : 'Hmm. Vile walked past and did not stop. The hearth still burns. A whole year held. Greenrise comes round. Again.')
+        : nightLost
+          ? `Hmm. The night went on longer than the fire did. ${S.nightHeld || 0} ${(S.nightHeld || 0) === 1 ? 'wave' : 'waves'} held in the dark. Few would have held one. Again.`
+          : 'Hmm. The road remembers where it broke. Again.' }),
+      ...recapGraphic(`${sn.name}, wave by wave`),
+      el('p', { class: 'stats', text: `${S.replay !== undefined ? 'This season' : 'The whole run'}: turned back ${S.killed} of ${S.spawned} · ${S.embers} ${S.embers === 1 ? 'ember' : 'embers'} left · ${diffOf(S).name}` }),
+      ...((S.recap || []).length ? [] : bestTower()),
+      ...home,
+      ...(S.newDeeds && S.newDeeds.length ? [el('p', { class: 'stats deedline', text: `New ${S.newDeeds.length === 1 ? 'deed' : 'deeds'}: ${S.newDeeds.map((d) => `${d.name} (${d.blurb.toLowerCase()})`).join(', ')}.` })] : []),
+      ...(canGoOn(S) ? [el('p', { class: 'small', text: 'The Long Night goes on from here, with your towers, crowns and embers, and has no end. What you bring home from the year is already in the chest.' })] : []),
+      el('div', { class: 'stack' }, buttons),
+    ]),
+  );
+  overlay.hidden = false;
+  countUp();
+}
+
+// A new run, with what the hamlet gives. Any saved run is dropped.
+function restart() {
+  S = newGame({ mode: MODE, perks: perks(HAM), diff: chosenDiff(), hero: HERO });
+  logRunStart();
+  store.set(RUN_KEY, null);
+  lastSave = '';
+  selected = null;
+  setPaused(false);
+  scene('greenrise', () => { overlay.hidden = true; renderSheet(); persist(); });
+}
+
+// Carry on a saved run where it was last between waves.
+function carryOn(snap) {
+  const R = restore(snap);
+  if (!R) { restart(); return; }
+  S = R;
+  if (!S.hero && S.mode === 'season' && S.challenge !== 'iron') S.hero = makeHero(S, HERO);
+  selected = null;
+  setPaused(false);
+  overlay.hidden = true;
+  renderSheet();
+  if (S.phase === 'market') showMarket();
+  else if (S.phase === 'turned') showSeasonEnd();
+}
+
+// A saved run that can't be read back is dropped, so the title card never offers a broken one.
+function savedRun() {
+  if (MODE !== 'season') return null;
+  const snap = store.get(RUN_KEY);
+  if (!snap) return null;
+  if (!restore(snap)) { store.set(RUN_KEY, null); return null; }
+  return snap;
+}
+const runLabel = (snap) => (snap.night ? `${nightSeason(snap.night).name}, wave ${snap.wave + 1}`
+  : `${SEASONS[snap.season].name}${snap.replay !== undefined ? ' again' : ''}, wave ${Math.min(snap.wave + 1, SEASONS[snap.season].waves.length)}`);
+
+// Installing: browsers that support it hand us a prompt to show on a tap.
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); installPrompt = ev; });
+const standalone = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch { return false; } };
+
+// The hamlet between runs, drawn as a little village in Boneyard Harvest's manner: each building
+// stands on its own lot, an empty lot is staked out, and a tap on a lot opens its card.
+// Ouldeon's line is a draft. The lot places are Claude's.
+const LOTS = {
+  counting: [96, 118, 'hs-cottage1'], smithy: [266, 116, 'hs-cottage2'], keepers: [62, 176, 'hs-cottage3'],
+  forgeyard: [300, 178, 'hs-cottage2'], lamphall: [128, 206, 'hs-cottage3'], cross: [232, 206, 'hs-cottage1'],
+};
+const HW = 360, HH = 230;
+const pct = (x, y, w) => `left:${(x / HW) * 100}%;top:${(y / HH) * 100}%;width:${(w / HW) * 100}%`;
+let hamPick = null;
+const HAM_BG = `<svg class="hbg" viewBox="0 0 ${HW} ${HH}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
+<linearGradient id="hsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9b77a"/><stop offset=".55" stop-color="#f3d9a8"/><stop offset="1" stop-color="#e9dcb8"/></linearGradient>
+<linearGradient id="hgr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f8a42"/><stop offset="1" stop-color="#4f6a2e"/></linearGradient>
+<radialGradient id="hglow" cx=".5" cy=".62" r=".6"><stop offset="0" stop-color="#ffe2a0" stop-opacity=".35"/><stop offset="1" stop-color="#ffe2a0" stop-opacity="0"/></radialGradient></defs>
+<rect width="${HW}" height="${HH}" fill="url(#hsky)"/>
+<circle cx="292" cy="30" r="15" fill="#fff1c4" opacity=".9"/>
+<path d="M0 58 Q60 30 120 50 T240 40 T360 52 V90 H0Z" fill="#9aa56c" opacity=".8"/>
+<path d="M0 72 Q80 52 160 68 T300 60 T360 70 V100 H0Z" fill="#7f9452"/>
+<rect y="78" width="${HW}" height="${HH - 78}" fill="url(#hgr)"/>
+<rect width="${HW}" height="${HH}" fill="url(#hglow)"/>
+<path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#3f6470" stroke-width="13" fill="none" opacity=".55"/>
+<path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#8cc3d6" stroke-width="9" fill="none"/>
+<path d="M340 84 C318 98 330 130 312 150 S326 196 300 ${HH}" stroke="#d9eef5" stroke-width="2" fill="none" stroke-dasharray="5 11" opacity=".8"/>
+<g fill="none" stroke-linecap="round"><path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#7a5c38" stroke-width="15" opacity=".55"/>
+<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#c9a873" stroke-width="12"/>
+<path d="M180 ${HH} C176 200 186 176 180 150 M180 150 C140 140 110 150 20 146 M180 150 C220 142 260 150 300 146 M180 150 C176 130 182 112 180 92" stroke="#e3cc9a" stroke-width="5" stroke-dasharray="1 7" opacity=".9"/></g>
+<g fill="#f6cf63"><circle cx="82" cy="150" r="1.6"/><circle cx="236" cy="168" r="1.6"/><circle cx="160" cy="186" r="1.4"/><circle cx="270" cy="200" r="1.5"/></g><g fill="#f3a6c8"><circle cx="98" cy="160" r="1.5"/><circle cx="214" cy="190" r="1.4"/><circle cx="40" cy="210" r="1.5"/></g>
+</svg>`;
+function hamletScene() {
+  const scene = el('div', { class: 'hscene' });
+  scene.innerHTML = HAM_BG;
+  const pic = (name, x, y, w, cls = '') => el('img', { class: 'hpic ' + cls, src: `art/${name}.webp`, alt: '', style: pct(x, y, w) });
+  // The far edge: pines, and the old houses that were here before you.
+  for (const [x, y, w] of [[14, 84, 26], [38, 80, 22], [328, 82, 26], [350, 86, 20], [64, 84, 18], [300, 80, 18]]) scene.append(pic(x % 2 ? 'hs-pine2' : 'hs-pine', x, y, w));
+  scene.append(pic('hs-cottage2', 150, 92, 34), pic('hs-cottage1', 180, 88, 40, 'smoky'), pic('hs-cottage3', 212, 94, 34));
+  scene.append(el('span', { class: 'puff', style: pct(184, 54, 6) }), el('span', { class: 'puff p2', style: pct(184, 54, 6) }));
+  for (const [x, y, w] of [[20, 140, 30], [338, 128, 26], [24, 228, 30], [340, 230, 30], [118, 104, 20], [250, 104, 22]]) scene.append(pic(x > 200 ? 'hs-tree2' : 'hs-tree', x, y, w));
+  scene.append(pic('hs-plaza', 180, 172, 74));
+  // The lots, from the back of the valley to the front, so nearer ones stand in front.
+  const order = Object.keys(BUILDINGS).sort((a, b) => LOTS[a][1] - LOTS[b][1]);
+  for (const k of order) {
+    const [x, y, art] = LOTS[k], b = BUILDINGS[k], lv = HAM.built[k] || 0, ok = canBuy(HAM, k);
+    const kids = [];
+    if (lv) {
+      const w = 44 + lv * 9;
+      kids.push(el('img', { class: 'lotart', src: `art/${art}.webp`, alt: '', style: `width:${(w / 70) * 100}%` }));
+      if (lv >= b.levels.length) kids.push(el('span', { class: 'pennant' }));
+    } else kids.push(el('img', { class: 'lotart plot', src: 'art/hs-plot1.webp', alt: '' }));
+    kids.push(el('span', { class: 'badge' + (lv ? '' : ' faint') }, [icon(k)]));
+    kids.push(el('span', { class: 'pips' }, b.levels.map((_, i) => el('i', { class: i < lv ? 'on' : '' }))));
+    if (ok) kids.push(el('span', { class: 'can', text: lv ? 'Upgrade' : 'Build' }));
+    scene.append(el('button', {
+      class: 'lot' + (lv ? ' built' : '') + (ok ? ' afford' : '') + (hamPick === k ? ' picked' : ''),
+      style: pct(x, y, 70), 'aria-label': `${b.name}, ${lv ? `level ${lv} of ${b.levels.length}` : 'not built yet'}`,
+      on: () => { hamPick = k; showHamlet(); },
+    }, kids));
+  }
+  return scene;
+}
+// The card for the lot that was tapped: what it does now, what the next level adds, and its price.
+function hamletCard(k) {
+  const b = BUILDINGS[k], lv = HAM.built[k] || 0, n = nextLevel(HAM, k), ok = canBuy(HAM, k);
+  return el('div', { class: 'hcard' }, [
+    el('div', { class: 'hhead' }, [icon(k), el('span', { class: 'otext' }, [
+      el('span', { class: 'oname', text: b.name }),
+      el('span', { class: 'pips big' }, b.levels.map((_, i) => el('i', { class: i < lv ? 'on' : '' }))),
+    ])]),
+    el('p', { class: 'oblurb', text: lv ? `Now: ${b.levels[lv - 1].blurb}.` : 'Not built yet.' }),
+    ...(n ? [
+      el('p', { class: 'oblurb', text: `${lv ? 'Next' : 'Builds'}: ${n.blurb}.` }),
+      el('button', { class: 'btn gold' + (ok ? '' : ' off'), ...(ok ? {} : { disabled: 'true' }), on: () => { if (buy(HAM, k)) { store.set(HAMLET_KEY, HAM); sound.fromEvents([{ type: 'upgrade' }]); showHamlet(); } } }, [
+        el('span', { text: lv ? 'Upgrade' : 'Build' }), el('span', { class: 'ocost', text: ok ? `${n.cost} crowns` : `${n.cost} crowns, need ${n.cost - HAM.chest} more` }),
+      ]),
+    ] : [el('p', { class: 'oblurb', text: 'Fully built.' })]),
+  ]);
+}
+// The year's road: the four seasons in a row, each with its boss and the best stars won there.
+const SEASON_BOSS = ['breck', 'greatauger', 'dreid', 'vile'];
+function yearRoad() {
+  const stars = HAM.stars || [0, 0, 0, 0];
+  const far = HAM.best ? HAM.best.season + (HAM.best.won ? 1 : 0) : 0;
+  const total = stars.reduce((a, b) => a + b, 0);
+  return el('div', { class: 'yearroad' }, [
+    el('p', { class: 'yhead', text: `The year's road · ${total} of ${SEASONS.length * 3} stars` }),
+    el('p', { class: 'ysub', text: 'Tap a season to open it on the map.' }),
+    el('div', { class: 'ystops' }, SEASONS.map((sn, i) => {
+      const seen = i <= far || stars[i] > 0;
+      return el(seen ? 'button' : 'div', { class: 'ystop' + (seen ? '' : ' locked') + (stars[i] ? ' held' : ''), ...(seen ? { 'aria-label': `Open ${sn.name} on the map`, on: () => { mapPick = `s${i}`; showMap(showHamlet); } } : {}) }, [
+        seen ? el('img', { class: 'ypic', src: `art/pt-${SEASON_BOSS[i]}.webp`, alt: '' }) : el('span', { class: 'ypic unknown', text: '?' }),
+        el('p', { class: 'yname', text: sn.name }),
+        el('p', { class: 'ystars', 'aria-label': `${stars[i] || 0} of 3 stars` }, [0, 1, 2].map((j) => el('span', { class: j < (stars[i] || 0) ? 'on' : 'off', text: '★' }))),
+      ]);
+    })),
+  ]);
+}
+
+// Play one season again, for stars: what it starts with and what it brings home.
+function showReplayCard(i) {
+  const sn = SEASONS[i];
+  const boss = ENEMIES[SEASON_BOSS[i]];
+  const best = (HAM.stars || [])[i] || 0;
+  overlay.replaceChildren(el('div', { class: 'panel' }, [
+    el('p', { class: 'kicker', text: 'Play a season again' }),
+    el('h1', { text: sn.name }),
+    el('img', { class: 'replaypic', src: `art/pt-${SEASON_BOSS[i]}.webp`, alt: '' }),
+    el('p', { class: 'narr', text: `Five waves, and ${boss.name.replace(/^The /, 'the ')} at the end. Your best here: ${best} of 3 stars.` }),
+    el('p', { class: 'stats', text: i
+      ? `You start with ${START_CROWNS() + REPLAY_CROWNS[i]} crowns and every tower known. Stars count toward the year's road; the hamlet gets half of what the season earns.`
+      : `You start as a year does. Stars count toward the year's road; the hamlet gets half of what the season earns.` }),
+    el('div', { class: 'stack' }, [
+      el('button', { class: 'primary', text: `Play ${sn.name}`, on: () => startReplay(i) }),
+      el('button', { class: 'link', text: 'Back to the hamlet', on: showHamlet }),
+    ]),
+  ]));
+  overlay.hidden = false;
+}
+const START_CROWNS = () => newGame({ mode: 'season', perks: perks(HAM), diff: chosenDiff(), hero: HERO }).crowns;
+function startReplay(i, challenge) {
+  S = newReplay(i, { perks: perks(HAM), diff: chosenDiff(), hero: HERO, challenge });
+  logRunStart();
+  store.set(RUN_KEY, null);
+  lastSave = '';
+  selected = null;
+  setPaused(false);
+  overlay.hidden = true;
+  bgKey = '';
+  renderSheet();
+  persist();
+}
+
+function showHamlet() {
+  sound.music('hamlet');
+  const snap = savedRun();
+  if (!hamPick || !BUILDINGS[hamPick]) hamPick = Object.keys(BUILDINGS).find((k) => canBuy(HAM, k)) || Object.keys(BUILDINGS).find((k) => nextLevel(HAM, k)) || 'counting';
+  const chip = (img, label, on, badge) => el('button', { class: 'hchip', text: label, on, ...(badge ? { 'data-badge': badge } : {}) }, [el('img', { src: `art/${img}.webp`, alt: '' })]);
+  const pts = pointsOf(HAM);
+  overlay.replaceChildren(dialog({
+    cls: 'hamlet', kicker: 'Between runs', title: 'The hamlet', close: showTitle,
+    body: [
+      el('div', { class: 'hgrid' }, [
+        el('div', { class: 'hleft' }, [hamletScene(), yearRoad()]),
+        el('div', { class: 'hright' }, [
+          el('div', { class: 'hstatus' }, [
+            el('div', { class: 'chest' }, [el('span', { class: 'dot coin' }), el('b', { text: String(HAM.chest) }), el('span', { text: ' crowns' })]),
+            el('button', { class: 'hlevelbtn' + (pts > 0 ? ' glow' : ''), 'aria-label': 'Open the talents', on: () => showTalents(showHamlet) }, [levelBar('mini')]),
+          ]),
+          hamletCard(hamPick),
+          el('div', { class: 'hchips' }, [
+            chip('ic-b-smithy', 'Talents', () => showTalents(showHamlet), pts > 0 ? String(pts) : ''),
+            chip('pt-breck', 'Map', () => showMap(showHamlet)),
+            chip(`pt-${HERO}`, 'Hero', () => showHeroes(showHamlet)),
+            chip('tw-watch3a', 'Tree', () => showTree(showHamlet)),
+            chip('pt-ouldeon', 'Tales', showTales),
+            chip('ic-ledger', 'Ledger', () => showLedger(showHamlet)),
+            chip('ic-f-chest', `Deeds ${Object.keys(HAM.deeds || {}).length}/${DEEDS.length}`, showDeeds),
+            chip('ic-b-watchfire', 'Settings', () => showSettings(showHamlet)),
+            ...(installPrompt && !standalone() ? [chip('hs-cottage1', 'Install', async () => {
+              const p = installPrompt; installPrompt = null;
+              try { await p.prompt(); } catch { /* the browser said no */ }
+              showHamlet();
+            })] : []),
+          ]),
+          ...(HAM.runs ? [el('p', { class: 'stats', text: records(HAM).slice(0, 3).join(' · ') })] : []),
+        ]),
+      ]),
+    ],
+    foot: [
+      diffRow(() => showHamlet()),
+      el('div', { class: 'frow' }, [
+        ...(snap ? [el('button', { class: 'primary', text: `Carry on: ${runLabel(snap)}`, on: () => carryOn(snap) })] : []),
+        el('button', { class: snap ? 'ghost' : 'primary', text: snap ? 'New year' : 'Begin a new year', on: restart }),
+      ]),
+    ],
+  }));
+  overlay.hidden = false;
+}
+
+// Gentle, Steady or Hard, for the next year. The choice is kept for the year after too.
+function diffRow(after) {
+  const now = chosenDiff();
+  return el('div', { class: 'diffs' }, [
+    el('div', { class: 'row' }, Object.entries(DIFFS).map(([k, d]) => el('button', { class: 'diff' + (k === now ? ' on' : ''), 'aria-pressed': String(k === now), text: d.name, on: () => {
+      store.set(DIFF_KEY, k);
+      after(k);
+    } }))),
+    el('p', { class: 'small', text: DIFFS[now].blurb }),
+  ]);
+}
+
+// Every deed, done or still to do.
+function showDeeds() {
+  overlay.replaceChildren(
+    dialog({ kicker: 'The hamlet remembers', title: 'Deeds', close: showHamlet, foot: [el('button', { class: 'primary', text: 'Back to the hamlet', on: showHamlet })], body: [
+      el('div', { class: 'deeds' }, DEEDS.map((d) => {
+        const done = !!(HAM.deeds || {})[d.id];
+        return el('div', { class: 'deed' + (done ? ' done' : '') }, [
+          el('span', { class: 'mark', text: done ? '✓' : '·' }),
+          el('span', { class: 'otext' }, [el('span', { class: 'oname', text: d.name }), el('span', { class: 'oblurb', text: d.blurb })]),
+        ]);
+      })),
+    ] }),
+  );
+  overlay.hidden = false;
+}
+
+// The playtest log: one line per wave of the current or last run, to paste into a message.
+const LOG_KEY = 'dtr-log';
+let runLog = Array.isArray(store.get(LOG_KEY)) ? store.get(LOG_KEY) : [];
+let waveStart = null;
+let logCopied = false, logShown = false;
+const towerMix = () => {
+  const n = {};
+  for (const t of S.towers) { const k = TOWERS[t.kind].name + (t.level > 1 ? ' ' + t.level : ''); n[k] = (n[k] || 0) + 1; }
+  return Object.entries(n).map(([k, v]) => `${v} ${k}`).join(', ') || 'none';
+};
+function logLine(text) {
+  runLog.push(text);
+  if (runLog.length > 400) runLog = runLog.slice(-400);
+  store.set(LOG_KEY, runLog);
+}
+function logRunStart() {
+  runLog = [];
+  const built = Object.entries(HAM.built || {}).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing';
+  logLine(`Defend the Realm v${VERSION} · ${diffOf(S).name} · hamlet: ${built} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`);
+}
+function logWaveStart() {
+  waveStart = { embers: S.embers, crowns: S.crowns, killed: S.killed, spawned: S.spawned, speed };
+  logLine(`${seasonOf(S).name} w${S.wave + 1}: sent with ${S.crowns} crowns, ${S.embers} embers · ${towerMix()}`);
+}
+function logWaveEnd(how) {
+  const w = waveStart || { embers: S.embers, crowns: S.crowns, killed: S.killed, spawned: S.spawned, speed };
+  logLine(`  ${how}: lost ${w.embers - S.embers} embers, turned back ${S.killed - w.killed} of ${S.spawned - w.spawned}, crowns now ${S.crowns}, top speed ${Math.max(w.speed, speed)}x`);
+  waveStart = null;
+}
+const runLogText = () => (runLog.length ? runLog.join('\n') : 'No waves played yet.');
+async function copyLog(back) {
+  let ok = false;
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(runLogText()); ok = true; } } catch { /* not allowed here */ }
+  logCopied = ok; logShown = !ok; // where copying isn't allowed, show the log to select by hand
+  showSettings(back);
+}
+
+// Settings: sound, buzz, tips, and erasing everything. `back` is the screen to go back to.
+let eraseArmed = false;
+// Settings: grouped like a game's, with switches and sliders. Opens from the title, the hamlet
+// and the gear in play (which pauses the game while it's open).
+function showSettings(back) {
+  const sw = (label, sub, on, flip) => el('button', { class: 'srow switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on), on: () => { flip(); showSettings(back); } }, [
+    el('span', { class: 'stext' }, [el('span', { class: 'oname', text: label }), ...(sub ? [el('span', { class: 'ssub', text: sub })] : [])]),
+    el('span', { class: 'knob' }),
+  ]);
+  const slider = (label, value, set) => {
+    const input = el('input', { type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(value * 100)), 'aria-label': label });
+    const out = el('span', { class: 'sval', text: Math.round(value * 100) + '%' });
+    if (input.addEventListener) input.addEventListener('input', () => { const v = Number(input.value) / 100; out.textContent = input.value + '%'; set(v); });
+    return el('label', { class: 'srow slider' }, [el('span', { class: 'stext' }, [el('span', { class: 'oname', text: label })]), input, out]);
+  };
+  const vols = sound.volumes();
+  const saveVol = () => store.set(VOL_KEY, sound.volumes());
+  const tipsLeft = !TIPS.off && Object.keys(TIP_TEXT).some((k) => !TIPS.seen[k]);
+  const group = (title, rows) => el('section', { class: 'sgroup' }, [el('p', { class: 'shead', text: title }), ...rows]);
+  const done = () => { eraseArmed = false; logCopied = false; logShown = false; back(); };
+  overlay.replaceChildren(
+    dialog({ cls: 'settingspanel', kicker: `Alpha v${VERSION}`, title: 'Settings', close: done, foot: [el('button', { class: 'primary', text: 'Done', on: done })], body: [
+      el('div', { class: 'settings' }, [
+        group('Sound', [
+          sw('Sound', null, !sound.isMuted(), () => { sound.unlock(); setSound(sound.isMuted()); }),
+          slider('Effects', vols.fx, (v) => { sound.setVolumes(v, NaN); saveVol(); sound.play('coin'); }),
+          slider('Music', vols.music, (v) => { sound.setVolumes(NaN, v); saveVol(); }),
+          ...(sound.hasMusic() ? [] : [el('p', { class: 'ssub note', text: 'No music yet: the tracks are still to come.' })]),
+        ]),
+        group('Play', [
+          sw('Tips', 'Short hints at the edge of the field', tipsLeft, () => {
+            if (tipsLeft) TIPS.off = true; else TIPS = { seen: {}, off: false, coached: TIPS.coached };
+            store.set(TIPS_KEY, TIPS);
+          }),
+          sw('Buzz when the hearth is hit', 'On phones that can', buzzOn, () => { buzzOn = !buzzOn; store.set(BUZZ_KEY, buzzOn); }),
+          sw('Story scenes', 'Ouldeon\'s scenes between seasons, the first time each comes', storyOn, () => { storyOn = !storyOn; store.set(STORY_KEY, storyOn); }),
+          sw('Voices', VOICED.size ? 'Spoken lines in the story scenes' : 'Spoken lines in the story scenes (none recorded yet)', voiceOn, () => { voiceOn = !voiceOn; store.set(VOICE_KEY, voiceOn); if (!voiceOn) sound.stopVoice(); }),
+          el('button', { class: 'srow', on: () => { TIPS.coached = false; TIPS.off = false; delete TIPS.seen.send; store.set(TIPS_KEY, TIPS); showSettings(back); } }, [
+            el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Show the guide again' }), el('span', { class: 'ssub', text: TIPS.coached ? 'It walks you through your next first wave' : 'It will show on your next first wave' })]),
+            el('span', { class: 'chev', text: '›' }),
+          ]),
+        ]),
+        group('Playtest', [
+          el('button', { class: 'srow', on: () => copyLog(back) }, [
+            el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Copy playtest log' }), el('span', { class: 'ssub', text: 'Every wave of your recent runs, to paste to Claude' })]),
+            el('span', { class: 'chev', text: logCopied ? 'Copied' : '›' }),
+          ]),
+          ...(logShown ? [el('textarea', { class: 'logbox', readonly: 'readonly', 'aria-label': 'Playtest log' }, [runLogText()])] : []),
+        ]),
+        group('Saved progress', [
+          el('button', { class: 'danger' + (eraseArmed ? ' armed' : ''), text: eraseArmed ? 'Tap again to erase the hamlet, deeds and saved run' : 'Erase all progress', on: () => {
+            if (!eraseArmed) { eraseArmed = true; showSettings(back); return; }
+            eraseArmed = false;
+            for (const k of [HAMLET_KEY, RUN_KEY, TIPS_KEY, LOG_KEY]) store.set(k, null);
+            HAM = newHamlet(); TIPS = { seen: {}, off: false };
+            restart(); store.set(RUN_KEY, null); lastSave = ''; showTitle();
+          } }),
+          el('p', { class: 'ssub note', text: 'Everything is kept in this browser only.' }),
+        ]),
+      ]),
+    ] }),
+  );
+  overlay.hidden = false;
+}
+// The gear in play: settings over a paused game, and back to it after.
+const gearBtn = document.getElementById('gear');
+if (gearBtn) gearBtn.addEventListener('click', () => {
+  if (!overlay.hidden) return;
+  const was = paused;
+  setPaused(true);
+  showSettings(() => { overlay.hidden = true; setPaused(was); renderSheet(); });
+});
+
+// If something goes wrong mid-game, say so and offer the last save, rather than freezing.
+let crashed = false;
+function showCrash(err) {
+  if (crashed) return;
+  crashed = true;
+  try { console.error('Defend the Realm crashed:', err); } catch { /* no console */ }
+  overlay.replaceChildren(
+    el('div', { class: 'panel' }, [
+      el('p', { class: 'kicker', text: 'Something went wrong' }),
+      el('h1', { text: 'The road went dark' }),
+      el('p', { class: 'narr', text: 'The game hit an error it could not get past. Your run was saved at the start of this wave, and your hamlet is safe.' }),
+      el('p', { class: 'small', text: String((err && err.message) || err).slice(0, 160) }),
+      el('button', { class: 'primary', text: 'Go back to the last save', on: () => { try { location.reload(); } catch { /* nothing to do */ } } }),
+    ]),
+  );
+  overlay.hidden = false;
+}
+
+// The title card: carry on a saved run, or begin.
+// The title screen stands on Eric's painting (dtr-05), with the name over its sky.
+const overlaySwap = overlay.replaceChildren.bind(overlay);
+// A dialog that redraws itself (a switch flipped, a button armed) keeps its scroll place, so a
+// second tap lands where the first one was; any new screen also drops the title and scene looks.
+overlay.replaceChildren = (...kids) => {
+  const q = (sel) => (overlay.querySelector ? overlay.querySelector(sel) : null);
+  const oldBody = q('.dbody'), oldTitle = q('.dhead h1');
+  const keep = oldBody && oldTitle ? { title: oldTitle.textContent, top: oldBody.scrollTop } : null;
+  if (overlay.classList && overlay.classList.toggle) { overlay.classList.toggle('titlescreen', false); overlay.classList.toggle('scenescreen', false); }
+  overlaySwap(...kids);
+  const newBody = q('.dbody'), newTitle = q('.dhead h1');
+  if (keep && newBody && newTitle && newTitle.textContent === keep.title) newBody.scrollTop = keep.top;
+};
+
+// ---------- dialogs ----------
+// Full-screen dialogs share one frame: a close button in the top left, the title, a body that
+// fits the screen (it scrolls only if it must), and the action buttons pinned along the bottom.
+function dialog({ cls = '', kicker, title, close, body, foot = [] }) {
+  return el('div', { class: `panel dlg ${cls}` }, [
+    el('div', { class: 'dhead' }, [
+      el('button', { class: 'dclose', 'aria-label': 'Close', text: '✕', on: close }),
+      ...(kicker ? [el('p', { class: 'kicker', text: kicker })] : []),
+      el('h1', { text: title }),
+    ]),
+    el('div', { class: 'dbody' }, body),
+    ...(foot.length ? [el('div', { class: 'dfoot' }, foot)] : []),
+  ]);
+}
+
+// ---------- story scenes ----------
+// A scene plays over the title painting, tinted for its season: a speaker's portrait and words in a
+// box along the bottom, one line at a time. A tap shows the whole line, the next tap the next line.
+// Each scene plays the first time it comes up (Settings can turn that off); the hamlet's Tales replay them.
+const STORY_KEY = 'dtr-story';
+const VOICE_KEY = 'dtr-voices';
+let voiceOn = store.get(VOICE_KEY) !== false;
+let storyOn = store.get(STORY_KEY) !== false;
+const taleSeen = (id) => !!(HAM.tales || {})[id];
+// Which music a scene plays: a hero's own theme when meeting that hero or hearing them after a season,
+// Ouldeon's theme for his season scenes, the horns when the year holds. Never over a wave.
+function sceneMusic(id) {
+  const has = (n) => !!sound.TRACKS[n];
+  if (id.startsWith('meet-') && has('hero-' + id.slice(5))) return 'hero-' + id.slice(5);
+  if (id === 'yearheld' && has('triumph')) return 'triumph';
+  if (/^held\d$/.test(id) && has('hero-' + HERO)) return 'hero-' + HERO;
+  if (has('ouldeon')) return 'ouldeon';
+  return 'title';
+}
+function scene(id, then, force = false) {
+  const sc = SCENES[id];
+  if (!sc || (!force && (!storyOn || taleSeen(id) || (S.mode !== 'season' && !sc.hero) || (S.replay !== undefined && !sc.stage && !sc.hero)))) { then(); return; }
+  (HAM.tales ||= {})[id] = true;
+  store.set(HAMLET_KEY, HAM);
+  sound.music(sceneMusic(id));
+  sound.setDuck('scene');
+  // After a season holds, the hero you chose has a last word (Erwin already speaks in these).
+  const lines = sc.lines.map((l, n) => [l[0], l[1], voiceKey(id, n)]);
+  const heldAt = id === 'yearheld' ? 3 : /^held\d$/.test(id) ? Number(id.slice(4)) : -1;
+  const hk = S.hero ? S.hero.kind : HERO;
+  if (heldAt >= 0 && HELD_LINES[hk] && HELD_LINES[hk][heldAt]) lines.push([hk, HELD_LINES[hk][heldAt], heldKey(heldAt, hk)]);
+  const midAt = /^mid\d$/.test(id) ? Number(id.slice(3)) : -1; // halfway scenes: the chosen hero's side story
+  if (midAt >= 0 && HERO_MID[hk] && HERO_MID[hk][midAt]) lines.push([hk, HERO_MID[hk][midAt], midKey(midAt, hk)]);
+  let i = 0, shown = 0, timer = 0;
+  const box = el('div', { class: 'sbox' });
+  const finish = () => { clearInterval(timer); sound.stopVoice(); sound.setDuck(null); document.removeEventListener('keydown', onKey); overlay.classList.remove('scenescreen'); then(); };
+  const draw = () => {
+    const [who, text, vk] = lines[i], sp = SPEAKERS[who];
+    clearInterval(timer);
+    shown = 0;
+    const words = el('p', { class: 'sline' });
+    box.replaceChildren(
+      el('img', { class: 'spic', src: `art/${sp.pic}.webp`, alt: '' }),
+      el('div', { class: 'stext' }, [el('p', { class: 'swho', text: sp.name }), words, el('p', { class: 'snext', text: i < lines.length - 1 ? 'Tap to go on' : 'Tap to begin' })]),
+    );
+    box.setAttribute('data-who', who);
+    // A voiced line plays while its words type out; the music drops under it.
+    if (voiceOn && VOICED.has(vk)) sound.voice(`voice/${vk}.mp3`); else sound.stopVoice();
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || typeof setInterval !== 'function') { words.textContent = text; shown = text.length; return; }
+    timer = setInterval(() => { shown = Math.min(text.length, shown + 2); words.textContent = text.slice(0, shown); if (shown >= text.length) clearInterval(timer); }, 28);
+  };
+  const next = () => {
+    const text = lines[i][1];
+    if (shown < text.length) { clearInterval(timer); shown = text.length; box.querySelector && (box.querySelector('.sline').textContent = text); return; }
+    if (i >= lines.length - 1) { finish(); return; }
+    i++; sound.play('tap'); draw();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') finish(); else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); next(); } };
+  if (document.addEventListener) document.addEventListener('keydown', onKey);
+  overlay.replaceChildren(
+    el('div', { class: 'sback look-' + sc.look }),
+    ...(sc.look === 'snow' ? [embers('snowfall')] : [embers()]),
+    el('div', { class: 'stitle' }, [el('p', { class: 'kicker', text: sc.kicker }), el('h1', { text: sc.title })]),
+    el('button', { class: 'dclose', 'aria-label': 'Skip the scene', text: '✕', on: finish }),
+    el('button', { class: 'sskip', text: 'Skip', on: finish }),
+    el('button', { class: 'stap', 'aria-label': 'Next line', on: next }, [box]),
+  );
+  if (overlay.classList && overlay.classList.add) { overlay.classList.remove('titlescreen'); overlay.classList.add('scenescreen'); }
+  overlay.hidden = false;
+  draw();
+}
+// The hamlet's list of tales: every scene seen so far, to play again.
+function showTales() {
+  overlay.replaceChildren(dialog({
+    cls: 'talespanel', kicker: 'Told by the hearth', title: 'Tales', close: showHamlet,
+    body: [el('div', { class: 'tales' }, TALE_ORDER.map((id) => {
+      const sc = SCENES[id], seen = taleSeen(id);
+      return el(seen ? 'button' : 'div', { class: 'tale' + (seen ? '' : ' locked'), ...(seen ? { on: () => scene(id, showTales, true) } : {}) }, [
+        el('span', { class: 'tpic look-' + sc.look }),
+        el('span', { class: 'otext' }, [el('span', { class: 'kick', text: sc.kicker }), el('span', { class: 'oname', text: seen ? sc.title : 'Not yet told' })]),
+        el('span', { class: 'chev', text: seen ? '▶' : '' }),
+      ]);
+    }))],
+    foot: [el('button', { class: 'primary', text: 'Back to the hamlet', on: showHamlet })],
+  }));
+  overlay.hidden = false;
+}
+
+// ---------- the campaign map ----------
+// The Far Reach as a map: the year's road through its four seasons, each with a stage off to the side.
+// Tap a place to read it; the buttons along the bottom play it, or play it as a challenge.
+// Placed on Eric's painted map (sheet 8): the square painting fills the tall map, its sides cropped.
+const MAP_AT = { hamlet: [182, 466], s0: [128, 404], doves: [42, 340], saltmere: [52, 440], s1: [170, 290], bridge: [272, 276], ruins: [262, 360], s2: [206, 206], holdfast: [74, 150], greyveil: [300, 170], s3: [138, 92], anchorhead: [232, 54] };
+const SEASON_BLURB = [
+  'Spring, and the Processed walk out of the grey east. Lord Breck follows the smell of a profit.',
+  'The fields turn gold and the sky fills with Augers. The great brown one answers to Vile.',
+  'Dreid walks the road in gold, with stone golems at either side.',
+  'Snow, and something five hundred feet tall coming down the valley.',
+];
+let mapPick = null;
+function mapPlaces() {
+  const stars = HAM.stars || [0, 0, 0, 0];
+  const far = HAM.best ? HAM.best.season + (HAM.best.won ? 1 : 0) : 0;
+  const out = [];
+  SEASONS.forEach((sn, i) => {
+    out.push({ id: `s${i}`, kind: 'season', i, name: sn.name, boss: SEASON_BOSS[i], open: i <= far || stars[i] > 0, stars: stars[i] || 0, blurb: SEASON_BLURB[i] });
+    for (const st of STAGE_ORDER.filter((k) => STAGES[k].after === i)) out.push({ id: st, kind: 'stage', i, name: STAGES[st].name, boss: STAGES[st].boss, open: stars[i] > 0, stars: (HAM.stageStars || {})[st] || 0, blurb: STAGES[st].blurb, rule: STAGES[st].rule, after: SEASONS[i].name });
+  });
+  return out;
+}
+function showMap(back = showHamlet) {
+  const places = mapPlaces();
+  if (!mapPick || !places.find((p) => p.id === mapPick)) mapPick = (places.filter((p) => p.open).pop() || places[0]).id;
+  const pick = places.find((p) => p.id === mapPick);
+  const badge = (p, c) => !!(HAM.badges || {})[`${p.kind === 'stage' ? p.id : 's' + p.i}:${c}`];
+  const NS = 'http://www.w3.org/2000/svg';
+  const sv = (tag, attrs = {}, kids = []) => { const n = document.createElementNS ? document.createElementNS(NS, tag) : document.createElement(tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); for (const k of kids) n.append(k); return n; };
+  const line = (a, b, cls) => { const [x1, y1] = MAP_AT[a], [x2, y2] = MAP_AT[b]; const mx = (x1 + x2) / 2 + (y2 - y1) * 0.15, my = (y1 + y2) / 2 - (x2 - x1) * 0.15; return sv('path', { d: `M${x1} ${y1} Q${mx} ${my} ${x2} ${y2}`, class: cls }); };
+  const svg = sv('svg', { viewBox: '0 0 360 520', class: 'mapsvg', role: 'img', 'aria-label': 'Map of the Far Reach' });
+  // the land
+  svg.append(
+    sv('rect', { x: 0, y: 0, width: 360, height: 520, class: 'mparch' }),
+    sv('image', { href: 'art/dtr-map.webp', x: -80, y: 0, width: 520, height: 520, preserveAspectRatio: 'xMidYMid slice' }),
+    sv('rect', { x: 0, y: 0, width: 360, height: 520, class: 'mveil' }),
+  );
+  // the roads
+  svg.append(line('hamlet', 's0', 'mroad'), line('s0', 's1', 'mroad'), line('s1', 's2', 'mroad'), line('s2', 's3', 'mroad'));
+  for (const k of STAGE_ORDER) if (MAP_AT[k]) svg.append(line('s' + STAGES[k].after, k, 'mside'));
+  // the hamlet
+  const [hx, hy] = MAP_AT.hamlet;
+  svg.append(sv('circle', { cx: hx, cy: hy, r: 12, class: 'mhome' }), sv('text', { x: hx + 18, y: hy + 4, class: 'mlabel' }, ['Your hamlet']));
+  // the places
+  for (const p of places) {
+    const [x, y] = MAP_AT[p.id], r = p.kind === 'season' ? 24 : 18;
+    const g = sv('g', { class: `mnode ${p.kind}${p.open ? '' : ' shut'}${mapPick === p.id ? ' on' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${p.name}${p.open ? `, ${p.stars} of 3 stars` : ', not open yet'}` });
+    const clip = `clip-${p.id}`;
+    g.append(sv('clipPath', { id: clip }, [sv('circle', { cx: x, cy: y, r: r - 2 })]));
+    g.append(sv('circle', { cx: x, cy: y, r: r + 3, class: 'mring' }));
+    if (p.open) g.append(sv('image', { href: `art/pt-${p.boss}.webp`, x: x - r, y: y - r, width: r * 2, height: r * 2, 'clip-path': `url(#${clip})`, preserveAspectRatio: 'xMidYMid slice' }));
+    else g.append(sv('text', { x, y: y + 6, class: 'mq' }, ['?']));
+    g.append(sv('text', { x, y: y + r + 14, class: 'mname' }, [p.name]));
+    if (p.open) g.append(sv('text', { x, y: y + r + 26, class: 'mstars' }, ['★'.repeat(p.stars) + '☆'.repeat(3 - p.stars)]));
+    for (const [j, c] of ['heroic', 'iron'].entries()) if (badge(p, c)) g.append(sv('circle', { cx: x + r - 2 + j * 0, cy: y - r + 2 + j * 12, r: 5, class: 'mbadge ' + c }));
+    const go = () => { mapPick = p.id; showMap(back); };
+    if (g.addEventListener) { g.addEventListener('click', go); g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(); }); }
+    svg.append(g);
+  }
+  const savedYear = !!savedRun();
+  const canChallenge = pick.open && pick.stars > 0;
+  const play = (c) => { if (pick.kind === 'season') startReplay(pick.i, c); else startStage(pick.id, c); };
+  overlay.replaceChildren(dialog({
+    cls: 'mappanel', kicker: 'The Far Reach', title: 'The campaign map', close: back,
+    body: [el('div', { class: 'tmain' }, [
+      el('div', { class: 'mapbox' }, [svg]),
+      el('div', { class: 'tcard mapcard' }, [
+        el('div', { class: 'tchead' }, [
+          pick.open ? el('img', { class: 'oicon mappic', src: `art/pt-${pick.boss}.webp`, alt: '' }) : el('span', { class: 'oicon mappic q', text: '?' }),
+          el('div', {}, [el('p', { class: 'kick', text: pick.kind === 'season' ? `Season ${pick.i + 1} of 4` : `Stage · off the road after ${pick.after}` }), el('p', { class: 'otitle', text: pick.name })]),
+        ]),
+        el('p', { class: 'oblurb', text: pick.open ? pick.blurb : pick.kind === 'season' ? 'Reach this season in a year to open it here.' : `Hold ${pick.after} once to open this stage.` }),
+        ...(pick.rule && pick.open ? [el('p', { class: 'mrule', text: pick.rule })] : []),
+        ...(pick.open ? [el('p', { class: 'mbest' }, [
+          el('span', { class: 'mst', text: '★'.repeat(pick.stars) + '☆'.repeat(3 - pick.stars) }),
+          el('span', { class: 'mbadges' }, ['heroic', 'iron'].map((c) => el('span', { class: 'mb ' + c + (badge(pick, c) ? ' got' : ''), text: `${CHALLENGES[c].name} ${badge(pick, c) ? '✓' : '·'}` }))),
+        ])] : []),
+        ...(pick.open ? [el('p', { class: 'small', text: canChallenge ? `Heroic: ${CHALLENGES.heroic.blurb} Iron: ${CHALLENGES.iron.blurb} The first win of each brings 30 renown.` : 'Win stars here once to open the Heroic and Iron challenges.' })] : []),
+        ...(pick.open && savedYear ? [el('p', { class: 'small warn', text: 'Playing here ends the year you have saved.' })] : []),
+      ]),
+    ])],
+    foot: pick.open ? [
+      el('button', { class: 'primary go', text: pick.kind === 'season' ? `Play ${pick.name}` : 'Play this stage', on: () => play() }),
+      ...['heroic', 'iron'].map((c) => el('button', { class: 'ghost chal' + (canChallenge ? '' : ' off'), ...(canChallenge ? {} : { disabled: 'true' }), text: CHALLENGES[c].name, on: () => play(c) })),
+    ] : [el('button', { class: 'primary', text: 'Back', on: back })],
+  }));
+  overlay.hidden = false;
+}
+function startStage(id, challenge) {
+  S = newStage(id, { perks: perks(HAM), diff: chosenDiff(), hero: challenge === 'iron' ? undefined : HERO, challenge });
+  logRunStart();
+  store.set(RUN_KEY, null);
+  lastSave = '';
+  selected = null;
+  setPaused(false);
+  bgKey = '';
+  scene(id, () => { overlay.hidden = true; renderSheet(); persist(); });
+}
+
+// ---------- heroes ----------
+// Pick the hero for the next run. Their numbers and skills are drafts.
+let heroPeek = null;
+function showHeroes(back) {
+  const fresh = !S.towers.length && !S.wave && !S.season && S.phase === 'prep' && !S.night;
+  const pickHero = (k) => {
+    HERO = k; heroPeek = null; store.set(HERO_KEY, k);
+    if (fresh && S.mode === 'season') S.hero = makeHero(S, k); // a run that hasn't begun takes the new hero now
+    // The first time a hero is chosen, their scene plays (Tales replays it).
+    scene('meet-' + k, () => showHeroes(back));
+  };
+  const fact = (label, value, max) => el('div', { class: 'hfact' }, [el('span', { class: 'hfl', text: label }), el('span', { class: 'hfbar' }, [el('span', { style: `width:${Math.min(100, (100 * value) / max)}%` })])]);
+  const card = (k) => {
+    const d = HEROES[k], on = HERO === k;
+    if (!heroOpen(k)) {
+      return el('div', { class: 'herocard locked', 'aria-label': `${d.name}: joins once ${SEASONS[HERO_JOINS[k]].name} is held` }, [
+        el('img', { class: 'hpic', src: `art/pt-${k}.webp`, alt: '' }),
+        el('div', { class: 'hbody' }, [el('p', { class: 'kick', text: d.title }), el('p', { class: 'otitle', text: d.name }), el('p', { class: 'oblurb', text: `Joins you once ${SEASONS[HERO_JOINS[k]].name} is held.` })]),
+      ]);
+    }
+    return el('button', { class: 'herocard' + (on ? ' on' : ''), 'aria-pressed': String(on), on: () => pickHero(k) }, [
+      el('img', { class: 'hpic', src: `art/pt-${k}.webp`, alt: '' }),
+      el('div', { class: 'hbody' }, [
+        el('p', { class: 'kick', text: d.title }),
+        el('p', { class: 'otitle', text: d.name }),
+        el('p', { class: 'oblurb', text: d.blurb }),
+        fact('Life', d.hp, 210), fact('Strength', d.sheet.str, 10), fact('Agility', d.sheet.agi, 10), fact('Lore', d.sheet.lore, 10),
+        el('p', { class: 'hskill' }, [el('b', { text: d.skill.name + ': ' }), el('span', { text: d.skill.blurb + '.' })]),
+      ]),
+      ...(on ? [el('span', { class: 'hchosen', text: 'Chosen' })] : []),
+    ]);
+  };
+  overlay.replaceChildren(dialog({
+    cls: 'heropanel', kicker: 'Who stands on the road with you', title: 'Heroes', close: back,
+    body: [
+      // A row of faces to pick from, and the chosen hero's card under it: no scrolling, even with five.
+      el('div', { class: 'heropick' }, HERO_ORDER.map((k) => {
+        const open = heroOpen(k), on = HERO === k;
+        return el('button', { class: 'hpick' + (on ? ' on' : '') + (open ? '' : ' locked'), 'aria-pressed': String(on), 'aria-label': open ? HEROES[k].name : `${HEROES[k].name}: joins once ${SEASONS[HERO_JOINS[k]].name} is held`, on: () => { if (open) pickHero(k); else { heroPeek = k; showHeroes(back); } } }, [
+          el('img', { src: `art/pt-${k}.webp`, alt: '' }),
+          el('span', { class: 'hpn', text: heroFirst(k) }),
+          ...(open ? [] : [el('span', { class: 'hlock', text: '🔒' })]),
+        ]);
+      })),
+      el('div', { class: 'herocards' }, [card(heroPeek && !heroOpen(heroPeek) ? heroPeek : HERO)]),
+      el('p', { class: 'small', text: fresh || S.mode !== 'season' ? 'Your choice counts from this run on.' : 'Your choice counts from the next year you begin; this one keeps its hero.' }),
+    ],
+    foot: [el('button', { class: 'primary', text: `Go with ${heroFirst(HERO)}`, on: back })],
+  }));
+  overlay.hidden = false;
+  // The chosen hero's own theme, where Eric has made one; never over a wave.
+  if (S.phase !== 'wave') sound.music(sound.TRACKS['hero-' + HERO] ? 'hero-' + HERO : 'title');
+}
+
+// ---------- the growth tree ----------
+// Every tower's path in one view: built, upgraded, then one of two masters. Tap a step to read it.
+let treePick = null;
+// Crowns spent to reach a step of the tree: the build, the upgrade, the master path and its mastery.
+function treeTotal(stepOf, p) {
+  const steps = p.step <= 1 ? [0, 1].slice(0, p.step + 1) : p.step <= 3 ? [0, 1, p.step] : [0, 1, p.step - 2, p.step];
+  return steps.reduce((n, k) => n + stepOf(p.kind, k).cost, 0);
+}
+function showTree(back) {
+  const kinds = Object.keys(TOWERS);
+  if (!treePick || !TOWERS[treePick.kind]) treePick = { kind: 'watch', step: 0 };
+  const stepOf = (kind, step) => {
+    const d = TOWERS[kind];
+    if (step === 0) return { name: d.name, cost: d.cost, blurb: d.blurb, art: kind, t: { kind, level: 1 }, label: 'Build' };
+    if (step === 1) return { name: d.upgrade.name, cost: d.upgrade.cost, blurb: d.upgrade.blurb, art: kind + '2', t: { kind, level: 2 }, label: 'Upgrade' };
+    if (step >= 4) {
+      const m = d.masters[step - 4];
+      return { name: `Mastery: ${m.name}`, cost: Math.round(m.cost * MASTERY.share), blurb: MASTERY.blurb, art: `${kind}3${step === 4 ? 'a' : 'b'}`, t: { kind, level: 4, path: step - 4 }, label: 'Mastery', mastery: true };
+    }
+    const m = d.masters[step - 2];
+    return { name: m.name, cost: m.cost, blurb: m.blurb, art: `${kind}3${step === 2 ? 'a' : 'b'}`, t: { kind, level: 3, path: step - 2 }, label: `Master, path ${step === 2 ? 'one' : 'two'}` };
+  };
+  const mnode = (kind, step) => {
+    const st = stepOf(kind, step), on = treePick.kind === kind && treePick.step === step;
+    return el('button', { class: 'tmast' + (on ? ' on' : ''), 'aria-label': `${st.name}, ${st.cost} crowns`, 'aria-pressed': String(on), on: () => { treePick = { kind, step }; showTree(back); } }, [
+      el('span', { class: 'tstar', text: '✦' }),
+      el('span', { class: 'tcost' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })]),
+    ]);
+  };
+  const pickKind = (kind) => { if (treePick.kind !== kind) treePick = { kind, step: 0 }; showTree(back); };
+  const node = (kind, step) => {
+    const st = stepOf(kind, step), on = treePick.kind === kind && treePick.step === step;
+    return el('button', { class: 'tnode' + (step > 1 ? ' master' : '') + (on ? ' on' : ''), 'aria-label': `${st.name}, ${st.cost} crowns`, 'aria-pressed': String(on), on: () => { treePick = { kind, step }; showTree(back); } }, [
+      el('span', { class: 'tpic' }, [icon(st.art)]),
+      el('span', { class: 'tname', text: st.name }),
+      el('span', { class: 'tcost' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })]),
+    ]);
+  };
+  const col = (kind) => el('div', { class: 'tcol' + (treePick.kind === kind ? ' on' : '') }, [
+    el('button', { class: 'tkind', text: TOWERS[kind].name, on: () => pickKind(kind) }),
+    node(kind, 0),
+    el('span', { class: 'tline' }),
+    node(kind, 1),
+    el('span', { class: 'tline' }),
+    el('span', { class: 'tfork' }),
+    el('div', { class: 'tmasters' }, [node(kind, 2), node(kind, 3)]),
+    el('div', { class: 'tmasteries' }, [mnode(kind, 4), mnode(kind, 5)]),
+  ]);
+  const st = stepOf(treePick.kind, treePick.step);
+  const before = treePick.step === 0 ? null : stats(treePick.step === 1 ? { kind: treePick.kind, level: 1 } : treePick.step >= 4 ? { kind: treePick.kind, level: 3, path: treePick.step - 4 } : { kind: treePick.kind, level: 2 }, null);
+  const how = POSTED[treePick.kind] ? 'Its men hold the nearest road in reach; bosses and fliers pass them.' : PASSIVE[treePick.kind] ? 'Shoots nothing; it helps what is near it.' : AIMED[treePick.kind] ? 'Can be told what to aim at.' : 'Hits everything near it at once.';
+  overlay.replaceChildren(dialog({
+    cls: 'treepanel', kicker: 'How every tower grows', title: 'The growth tree', close: back,
+    body: [
+      // On a phone: one tower's tree at a time, picked from this row.
+      el('div', { class: 'tchips' }, kinds.map((k) => el('button', { class: 'tchip' + (treePick.kind === k ? ' on' : ''), 'aria-label': TOWERS[k].name, 'aria-pressed': String(treePick.kind === k), on: () => pickKind(k) }, [icon(k)]))),
+      el('div', { class: 'tmain' }, [
+        el('div', { class: 'tree' }, kinds.map(col)),
+        el('div', { class: 'tcard' }, [
+          el('div', { class: 'tchead' }, [icon(st.art), el('div', {}, [el('p', { class: 'kick', text: `${TOWERS[treePick.kind].name} · ${st.label}` }), el('p', { class: 'otitle', text: st.name })]), el('span', { class: 'price' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(st.cost) })])]),
+          el('p', { class: 'oblurb', text: `${st.blurb}.${treePick.step === 0 ? ' ' + how : st.mastery ? ' Mastery opens from Ironmonth on, on top of either master.' : treePick.step > 1 ? ` Masters open ${MASTER_FROM ? 'from Goldturn on' : 'any time'}, and the choice is for good.` : ''}` }),
+          statBars(treePick.kind, before, stats(st.t, null)),
+          // The chosen tower's whole path, to step through without hunting in the trees.
+          el('ul', { class: 'tpath' }, [
+            ...[0, 1, 2, 3, 4, 5].map((k) => {
+              const x = stepOf(treePick.kind, k);
+              return el('li', {}, [el('button', { class: treePick.step === k ? 'on' : '', 'aria-pressed': String(treePick.step === k), on: () => { treePick = { kind: treePick.kind, step: k }; showTree(back); } }, [
+                el('span', {}, [el('span', { class: 'k', text: ['Build', 'Upgrade', 'Path one', 'Path two', 'Mastery', 'Mastery'][k] }), el('span', { text: x.name.replace(/^Mastery: /, '') })]),
+                el('span', { class: 'p' }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(x.cost) })]),
+              ])]);
+            }),
+            el('li', { class: 'ptotal', text: `To this step in all: ${treeTotal(stepOf, treePick)} crowns` }),
+          ]),
+        ]),
+      ]),
+    ],
+    foot: [el('button', { class: 'primary', text: 'Done', on: back })],
+  }));
+  overlay.hidden = false;
+}
+
+// ---------- the hamlet's level and talents ----------
+function levelBar(cls = '') {
+  const L = levelOf(HAM), pts = pointsOf(HAM);
+  return el('div', { class: 'hlevel ' + cls }, [
+    el('span', { class: 'hbadge' }, [el('b', { text: String(L.lv) })]),
+    el('div', { class: 'hlbody' }, [
+      el('p', { class: 'hltext', text: cls === 'mini' ? (L.lv >= MAX_LEVEL ? `Level ${L.lv}, the highest` : `Level ${L.lv} · ${L.into}/${L.need} renown`) : L.lv >= MAX_LEVEL ? `Hamlet level ${L.lv}, the highest` : `Hamlet level ${L.lv} · ${L.into} of ${L.need} renown to the next` }),
+      el('span', { class: 'hlbar' }, [el('span', { style: `width:${L.need ? (100 * L.into) / L.need : 100}%` })]),
+    ]),
+    ...(pts > 0 && cls !== 'mini' ? [el('span', { class: 'hpts', text: `${pts} to spend` })] : []),
+  ]);
+}
+let talPick = null;
+function showTalents(back = showHamlet) {
+  if (!talPick || !TALENTS[talPick]) talPick = Object.keys(TALENTS).find((k) => canLearn(HAM, k)) || 'sharp';
+  const pts = pointsOf(HAM);
+  const rank = (k) => (HAM.talents || {})[k] || 0;
+  const above = (k) => Object.keys(TALENTS).find((j) => TALENTS[j].branch === TALENTS[k].branch && TALENTS[j].tier === TALENTS[k].tier - 1);
+  const open = (k) => TALENTS[k].tier === 0 || rank(above(k)) > 0;
+  const node = (k) => {
+    const t = TALENTS[k], r = rank(k);
+    const cls = ['tal', t.special ? 'special' : '', r ? 'have' : '', r >= t.max ? 'full' : '', open(k) && !(forkOf(k) && rank(forkOf(k))) ? '' : 'shut', canLearn(HAM, k) ? 'can' : '', talPick === k ? 'on' : ''].filter(Boolean).join(' ');
+    return el('button', { class: cls, 'aria-label': `${t.name}, ${r} of ${t.max}`, 'aria-pressed': String(talPick === k), on: () => { talPick = k; showTalents(back); } }, [
+      el('span', { class: 'talpic' }, [el('img', { src: `art/${t.icon}.webp`, alt: '' })]),
+      el('span', { class: 'talpips' }, Array.from({ length: t.max }, (_, i) => el('i', { class: i < r ? 'f' : '' }))),
+      el('span', { class: 'talname', text: t.name }),
+    ]);
+  };
+  const t = TALENTS[talPick], r = rank(talPick), can = canLearn(HAM, talPick);
+  const taken = forkOf(talPick) && rank(forkOf(talPick)) > 0;
+  const why = can ? '' : r >= t.max ? 'Learned in full.' : taken ? `You chose ${TALENTS[forkOf(talPick)].name} on this fork. Take all back to choose again.` : !open(talPick) ? `Learn ${TALENTS[above(talPick)].name} first.` : 'No points left. Runs bring renown, and each level gives a point.';
+  overlay.replaceChildren(dialog({
+    cls: 'talentpanel', kicker: 'The hamlet grows', title: 'Talents', close: back,
+    body: [
+      levelBar(),
+      el('div', { class: 'tmain' }, [
+        el('div', { class: 'talents' }, BRANCHES.map((b) => el('div', { class: 'branch' }, [
+          el('p', { class: 'bname', text: b.name }),
+          // Row by row; a row with two talents is a fork (pick one), drawn side by side with a split line.
+          ...[...new Set(Object.keys(TALENTS).filter((k) => TALENTS[k].branch === b.id).map((k) => TALENTS[k].tier))].sort((x, y) => x - y).flatMap((tier, i) => {
+            const row = Object.keys(TALENTS).filter((k) => TALENTS[k].branch === b.id && TALENTS[k].tier === tier);
+            const lit = row.some((k) => rank(k));
+            const line = i ? [el('span', { class: 'tline' + (lit ? ' lit' : '') + (row.length > 1 ? ' split' : '') })] : [];
+            return [...line, row.length > 1 ? el('div', { class: 'tforkrow' }, [node(row[0]), el('span', { class: 'tor', text: 'or' }), node(row[1])]) : node(row[0])];
+          }),
+        ]))),
+        el('div', { class: 'tcard' }, [
+          el('div', { class: 'tchead' }, [el('img', { class: 'oicon', src: `art/${t.icon}.webp`, alt: '' }), el('div', {}, [el('p', { class: 'kick', text: `${BRANCHES.find((b) => b.id === t.branch).name}${t.special ? ' · special' : ''} · ${r} of ${t.max}` }), el('p', { class: 'otitle', text: t.name })])]),
+          el('p', { class: 'oblurb', text: r ? `Now: ${t.blurb(r)}.${r < t.max ? ` Next: ${t.blurb(r + 1)}.` : ''}` : `${t.blurb(1)}.` }),
+          ...(why ? [el('p', { class: 'ohint', text: why })] : []),
+        ]),
+      ]),
+    ],
+    foot: [
+      el('button', { class: 'primary' + (can ? ' go' : ' off'), ...(can ? {} : { disabled: 'true' }), text: can ? `Learn ${t.name}` : `${pts} ${pts === 1 ? 'point' : 'points'} to spend`, on: () => { if (learn(HAM, talPick)) { store.set(HAMLET_KEY, HAM); sound.fromEvents([{ type: 'upgrade' }]); showTalents(back); } } }),
+      ...(Object.keys(HAM.talents || {}).length ? [el('button', { class: 'quiet', text: 'Take all back', on: () => { unlearnAll(HAM); store.set(HAMLET_KEY, HAM); showTalents(back); } })] : []),
+    ],
+  }));
+  overlay.hidden = false;
+}
+
+// Embers drifting up the title painting.
+function embers(kind = '') {
+  return el('div', { class: 'embers ' + kind, 'aria-hidden': 'true' }, Array.from({ length: 18 }, (_, i) => el('i', { style: `left:${(i * 53) % 100}%;animation-delay:${-((i * 7) % 11)}s;animation-duration:${8 + (i % 5) * 2}s;--dx:${((i % 7) - 3) * 14}px` })));
+}
+
+function showTitle() {
+  const snap = savedRun();
+  const L = levelOf(HAM), pts = pointsOf(HAM);
+  const tile = (img, label, on, badge) => el('button', { class: 'ttile', text: label, on, ...(badge ? { 'data-badge': badge } : {}) }, [el('img', { src: `art/${img}.webp`, alt: '' })]);
+  overlay.replaceChildren(
+    embers(),
+    el('div', { class: 'titlehead' }, [
+      el('p', { class: 'kicker', text: 'A Tale from Wellon' }),
+      el('h1', { text: 'Defend the Realm' }),
+      el('span', { class: 'rule', 'aria-hidden': 'true' }),
+      el('p', { class: 'tagline', text: snap ? `${runLabel(snap)}. The hearth is waiting.` : 'Greenrise has come, and so has the Wither.' }),
+    ]),
+    el('div', { class: 'titlemenu' }, [
+      snap
+        ? el('button', { class: 'big', text: 'Carry on', 'data-sub': runLabel(snap), on: () => carryOn(snap) })
+        : el('button', { class: 'big', text: 'Begin', 'data-sub': `Greenrise · ${DIFFS[chosenDiff()].name} · ${HEROES[HERO].name.split(' ')[0]}`, on: () => { logRunStart(); scene('greenrise', () => { overlay.hidden = true; renderSheet(); persist(); }); } }),
+      el('div', { class: 'ttiles' }, [
+        ...(MODE === 'season' ? [tile('hs-cottage2', 'Hamlet', showHamlet, pts > 0 ? `${pts}` : `Lv ${L.lv}`)] : []),
+        tile(`pt-${HERO}`, 'Hero', () => showHeroes(showTitle)),
+        ...(MODE === 'season' ? [tile('pt-breck', 'Map', () => showMap(showTitle))] : []),
+        tile('tw-watch3a', 'Growth tree', () => showTree(showTitle)),
+        tile('ic-b-smithy', 'Settings', () => showSettings(showTitle)),
+      ]),
+      ...(snap ? [] : [diffRow((k) => { setDiff(S, k); showTitle(); })]),
+      ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 3), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
+    ]),
+    el('p', { class: 'version', text: `Alpha v${VERSION}` }),
+  );
+  if (overlay.classList && overlay.classList.toggle) overlay.classList.toggle('titlescreen', true);
+  overlay.hidden = false;
+  sound.music('title');
+}
+showTitle();
+
+// ---------- drawing ----------
+
+// ---------- art ----------
+// Reused from Boneyard Harvest through the shared art kit (wellon-art-kit/export/art).
+// Towers, foes and bosses are Eric's own sheets (dtr-01 to dtr-03); code draws a foe only until its picture loads.
+const ART = {};
+for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pine2', 'hs-tree', 'hs-tree2',
+  'hs-cottage1', 'hs-cottage2', 'hs-cottage3', 'hs-plaza', 'hs-lm-flame', 'ic-raider', 'ic-r-watchman',
+  'tw-watch', 'tw-watch2', 'tw-signal', 'tw-signal2', 'tw-ballista', 'tw-ballista2', 'dtr-hearth', 'dtr-gate',
+  'tw-forge', 'tw-forge2', 'tw-cairn', 'tw-cairn2', 'tw-lamp', 'tw-lamp2',
+  'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
+  'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
+  'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile']) {
+  if (typeof Image === 'undefined') break;
+  const img = new Image();
+  img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
+  img.src = `art/${n}.webp`;
+  ART[n] = img;
+}
+const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
+function sprite(n, x, y, w, flip = false) {
+  if (!ready(n)) return false;
+  const img = ART[n];
+  const h = w * img.naturalHeight / img.naturalWidth;
+  if (flip) { ctx.save(); ctx.translate(x, 0); ctx.scale(-1, 1); ctx.drawImage(img, -w / 2, y - h, w, h); ctx.restore(); }
+  else ctx.drawImage(img, x - w / 2, y - h, w, h); // x is the centre, y the feet
+  return true;
+}
+
+// The ground, road, trees and Wither are drawn once into their own screen-sized canvas,
+// and again only when the road, the wave or the screen changes. The ground runs past the
+// board to every edge of the screen, with the forest closing in beyond the squares.
+let bg = null;
+let bgKey = '';
+const hash = (c, r) => ((c * 73856093) ^ (r * 19349663)) >>> 0;
+// The part of the world the screen shows, in world units.
+function seenWorld() {
+  const a = toWorld(0, 0), b = toWorld(vw, vh);
+  return { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
+}
+// The road's centre line, from off the screen's edge past the gate to the hearth.
+function roadPoints() {
+  return [[W + 900, cellCenter(...GATE)[1]], ...S.road.map(([c, r]) => cellCenter(c, r))];
+}
+// The road with its corners rounded, so it bends like a worn track rather than a grid.
+function roadPath(target, pts) {
+  target.beginPath();
+  target.moveTo(...pts[0]);
+  for (let i = 1; i < pts.length - 1; i++) target.arcTo(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 13);
+  target.lineTo(...pts[pts.length - 1]);
+}
+function drawBackground() {
+  const want = [S.road.length, S.season, S.wave, S.phase === 'road', vw, vh, dpr, scale, offX, offY, turned, [...S.spots].join(';')].join('|');
+  if (want === bgKey && bg) return;
+  bgKey = want;
+  bg = bg || document.createElement('canvas');
+  bg.width = canvas.width; bg.height = canvas.height;
+  const g = bg.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  const saved = shakeNow; shakeNow = 0;
+  setWorld(g);
+  const v = seenWorld();
+  const X0 = v.x0 - 20, Y0 = v.y0 - 20, X1 = v.x1 + 20, Y1 = v.y1 + 20;
+  const tile = (name, size, target = g) => {
+    if (!ready(name)) return false;
+    for (let y = Math.floor(Y0 / size) * size; y < Y1; y += size) for (let x = Math.floor(X0 / size) * size; x < X1; x += size) target.drawImage(ART[name], x, y, size, size);
+    return true;
+  };
+  const fill = (style, target = g) => { target.fillStyle = style; target.fillRect(X0, Y0, X1 - X0, Y1 - Y0); };
+  if (!tile('gr-spring', 128)) fill('#4a5a32');
+  fill('rgba(30,22,14,0.18)'); // a little darker, so pieces stand out
+
+  // Each season colours the grass: gold in Goldturn, iron grey in Ironmonth, snow in Deepcold.
+  const TINT = [null, ['#e8b25a', 0.45], ['#9aa3ad', 0.55], ['#b9c6d6', 0.5]][S.season];
+  if (TINT) {
+    g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = TINT[1];
+    fill(TINT[0]); g.restore();
+  }
+  if (S.season === 3) fill('rgba(236,241,246,0.38)');
+
+  // The Wither greys the east side, and creeps further each wave. Past the gate it is all ash.
+  const reach = Math.min(200, 70 + S.wave * 25 + S.season * 30);
+  if (ready('gr-ash')) {
+    const t = document.createElement('canvas');
+    t.width = bg.width; t.height = bg.height;
+    const tg = t.getContext('2d');
+    setWorld(tg);
+    tile('gr-ash', 128, tg);
+    tg.globalCompositeOperation = 'destination-in';
+    const grad = tg.createLinearGradient(W, 0, W - reach - 60, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.95)');
+    grad.addColorStop(reach / (reach + 60), 'rgba(0,0,0,0.55)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    fill(grad, tg);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(t, 0, 0); g.restore();
+  }
+
+  drawRoad(g);
+
+  // Trees on a few squares that hold nothing else, cottages by the hearth, and the forest
+  // closing in thick beyond the board's squares.
+  const busy = new Set([...S.roadSet, ...S.spots, ...S.extraLeft.map(([c, r]) => key(c, r)), ...(S.season ? [] : SEASON_SPOTS.map(([c, r]) => key(c, r))), key(...HEARTH)]);
+  const near = (c, r) => Math.abs(c - HEARTH[0]) + Math.abs(r - HEARTH[1]);
+  const trees = ['hs-pine', 'hs-pine2', 'hs-tree', 'hs-tree2'];
+  const pieces = [];
+  const c0 = Math.floor(X0 / CELL) - 1, c1 = Math.ceil(X1 / CELL) + 1;
+  const r0 = Math.floor((Y0 - TOP) / CELL) - 1, r1 = Math.ceil((Y1 - TOP) / CELL) + 1;
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const h = hash(c + 50, r + 50);
+    const [x, y] = cellCenter(c, r);
+    const onBoard = c >= 0 && c < COLS && r >= 0 && r < ROWS;
+    if (onBoard) {
+      if (busy.has(key(c, r)) || S.phase === 'road') continue;
+      if (near(c, r) <= 2 && h % 2 === 0) pieces.push([`hs-cottage${1 + (h % 3)}`, x, y + 14, 36]);
+      else if (h % 5 === 0) pieces.push([trees[h % 4], x + (h % 9) - 4, y + 16, 30]);
+      continue;
+    }
+    // Off the board: keep the road's way out past the gate clear.
+    if (Math.abs(r - GATE[1]) <= 0 && c >= COLS) continue;
+    const out = Math.max(c < 0 ? -c : c >= COLS ? c - COLS + 1 : 0, r < 0 ? -r : r >= ROWS ? r - ROWS + 1 : 0);
+    if (h % 7 < (out > 1 ? 5 : 3)) pieces.push([trees[h % 4], x + (h % 13) - 6, y + 12 + ((h >>> 5) % 9), 28 + (h % 7)]);
+    if (out > 1 && (h >>> 3) % 3 === 0) pieces.push([trees[(h >>> 7) % 4], x + ((h >>> 4) % 15) - 7 - 14, y - 4, 26 + (h % 5)]);
+  }
+  // Nearer the bottom of the screen is nearer the eye, so it's drawn last.
+  pieces.sort((a, b) => (turned ? a[1] - b[1] : a[2] - b[2]));
+  for (const [n, x, y, w] of pieces) {
+    if (!ready(n)) continue;
+    const img = ART[n];
+    const h = w * img.naturalHeight / img.naturalWidth;
+    upright(x, y, () => g.drawImage(img, x - w / 2, y - h, w, h), g);
+  }
+  shakeNow = saved;
+}
+
+// The road as a worn dirt track: a soft verge, a dark edge, the dirt itself with two wheel
+// ruts, a lighter crown, and small stones and grass tufts along its sides.
+function drawRoad(g) {
+  const pts = roadPoints();
+  if (pts.length < 2) return;
+  const stroke = (w, style, alpha = 1) => {
+    g.save(); g.globalAlpha = alpha;
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    roadPath(g, pts);
+    g.lineWidth = w; g.strokeStyle = style; g.stroke();
+    g.restore();
+  };
+  let dirt = C.road;
+  if (ready('hs-road') && g.createPattern) {
+    const pat = g.createPattern(ART['hs-road'], 'repeat');
+    if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') {
+      pat.setTransform(new DOMMatrix().scale(110 / ART['hs-road'].naturalWidth).rotate(17));
+      dirt = pat;
+    }
+  }
+  // Worn earth fading into the grass, then a faint darker lip, then the dirt.
+  stroke(32, 'rgba(120,96,62,0.16)');
+  stroke(27.5, 'rgba(104,82,52,0.30)');
+  stroke(24, 'rgba(48,34,20,0.28)');
+  stroke(22.5, dirt);
+  stroke(22.5, 'rgba(60,42,24,0.10)');
+  // Two faint wheel ruts, and a lighter crown down the middle where feet go.
+  stroke(13, 'rgba(52,36,20,0.14)');
+  stroke(10.5, dirt);
+  stroke(6, 'rgba(255,236,205,0.07)');
+  // Stones and tufts, placed the same way every time from the road's own squares.
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len > 200) continue; // the long stretch off screen past the gate
+    const nx = -(by - ay) / len, ny = (bx - ax) / len;
+    for (let s = 0; s < len; s += 6) {
+      const h = hash(i * 31 + s, 977);
+      if (h % 3) continue;
+      const side = h & 16 ? 1 : -1;
+      const along = s / len, x = ax + (bx - ax) * along, y = ay + (by - ay) * along;
+      if ((h >>> 2) % 4) {
+        // a tuft of grass leaning over the edge, so the edge isn't a ruled line
+        const off = side * (10 + (h % 4)), tx = x + nx * off, ty = y + ny * off;
+        g.strokeStyle = S.season === 3 ? 'rgba(200,210,220,0.8)' : S.season ? 'rgba(150,130,70,0.85)' : 'rgba(96,120,58,0.9)';
+        g.lineWidth = 1.1; g.lineCap = 'round';
+        g.beginPath();
+        for (let k = -1; k <= 1; k++) { g.moveTo(tx + k * 1.4, ty + 2); g.lineTo(tx + k * 2.8 + ((h >>> 4) % 3 - 1), ty - 3.2 - (k === 0 ? 1.4 : 0)); }
+        g.stroke();
+      } else {
+        // a small stone, darker below and lit on top
+        const off = side * (3 + ((h >>> 6) % 8)), px = x + nx * off, py = y + ny * off, rr = 0.7 + ((h >>> 9) % 3) * 0.35;
+        g.fillStyle = 'rgba(30,22,14,0.55)'; g.beginPath(); g.ellipse(px, py + 0.4, rr * 1.2, rr * 0.8, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = 'rgba(196,180,150,0.75)'; g.beginPath(); g.ellipse(px - 0.2, py - 0.2, rr, rr * 0.65, 0, 0, Math.PI * 2); g.fill();
+      }
+    }
+  }
+}
+
+const C = {
+  ground: '#2b2721', speck: '#3a342c', road: '#4f483e', roadEdge: '#3b352d', roadMid: '#5a5246',
+  ring: 'rgba(233,223,200,0.35)', ringSel: '#e9dfc8', bone: '#e9dfc8', boneDark: '#b9ad92',
+  pine: '#9a7148', ember: '#e08a3a', emberCore: '#ffd08a', proc: '#8c8f88', procDark: '#5d605a',
+  text: '#f4ead6', hp: '#c0563f', hpBack: 'rgba(0,0,0,0.45)', stun: '#7fb2e6', chips: '#7fb2e6',
+};
+
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(233,223,200,0.06)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let c = 0; c <= COLS; c++) { ctx.moveTo(c * CELL, TOP); ctx.lineTo(c * CELL, TOP + ROWS * CELL); }
+  for (let r = 0; r <= ROWS; r++) { ctx.moveTo(0, TOP + r * CELL); ctx.lineTo(W, TOP + r * CELL); }
+  ctx.stroke();
+}
+
+// Lit squares the road can grow into, and the gate.
+function drawRoadChoices(t) {
+  if (S.phase !== 'road') return;
+  const glow = 0.5 + 0.5 * Math.sin(t * 5);
+  for (const [c, r] of nextCells(S)) {
+    ctx.fillStyle = `rgba(233,223,200,${0.12 + 0.12 * glow})`;
+    ctx.fillRect(c * CELL + 3, TOP + r * CELL + 3, CELL - 6, CELL - 6);
+    ctx.strokeStyle = C.ringSel; ctx.lineWidth = 1.5;
+    ctx.strokeRect(c * CELL + 3, TOP + r * CELL + 3, CELL - 6, CELL - 6);
+  }
+}
+
+function drawGate() {
+  const [x, y] = cellCenter(...GATE);
+  if (sprite('dtr-gate', x + 2, y + 18, 44)) return;
+  ctx.fillStyle = C.pine;
+  ctx.fillRect(x + 10, y - 20, 5, 40);
+  ctx.fillRect(x + 10, y - 20, 14, 4);
+  ctx.fillRect(x + 10, y + 16, 14, 4);
+}
+
+function drawHearth(t) {
+  const [x, y] = cellCenter(...HEARTH);
+  const glow = 0.6 + 0.4 * Math.sin(t * 3);
+  const g = ctx.createRadialGradient(x, y, 2, x, y, 40);
+  g.addColorStop(0, `rgba(255,190,110,${0.55 * glow})`);
+  g.addColorStop(1, 'rgba(255,140,60,0)');
+  if (ready('dtr-hearth')) {
+    sprite('dtr-hearth', x, y + 16, 46);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, 40, 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+  sprite('hs-plaza', x, y + 16, 40);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, 40, 0, Math.PI * 2); ctx.fill();
+  if (sprite('hs-lm-flame', x, y + 8 + glow, 26 + glow * 3)) return;
+  ctx.fillStyle = C.pine;
+  ctx.fillRect(x - 16, y - 6, 32, 14);
+  ctx.fillStyle = C.ember;
+  ctx.beginPath(); ctx.arc(x, y - 4, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = C.emberCore;
+  ctx.beginPath(); ctx.arc(x, y - 5, 4 + glow * 1.5, 0, Math.PI * 2); ctx.fill();
+}
+
+// Widths in board units, from each piece's width on the sheet (0.125 units per sheet pixel),
+// so a tower and its upgrade keep the scale they were painted at.
+const TOWER_W = { 'tw-watch': 37.8, 'tw-watch2': 37.8, 'tw-signal': 36.9, 'tw-signal2': 37.8, 'tw-ballista': 44.9, 'tw-ballista2': 47.6,
+  'tw-forge': 43, 'tw-forge2': 45.5, 'tw-cairn': 39, 'tw-cairn2': 43, 'tw-lamp': 30.5, 'tw-lamp2': 31.8,
+  // Sheet 4: the master forms (a and b for the two paths) and the garrison, a touch larger.
+  'tw-watch3a': 45.0, 'tw-watch3b': 38.8, 'tw-signal3a': 43.8, 'tw-signal3b': 36.7, 'tw-ballista3a': 50.5, 'tw-ballista3b': 51.4, 'tw-forge3a': 52.6, 'tw-forge3b': 50.9, 'tw-cairn3a': 51.6, 'tw-cairn3b': 55.8, 'tw-lamp3a': 34.0, 'tw-lamp3b': 36.5, 'tw-garrison': 43.8, 'tw-garrison2': 51.5, 'tw-garrison3a': 51.5, 'tw-garrison3b': 51.4 };
+
+// A small round badge with an up arrow, beside a tower's shoulder.
+function drawUpMark(x, y, ready) {
+  ctx.save();
+  ctx.globalAlpha = ready ? 1 : 0.45;
+  ctx.fillStyle = ready ? '#e0b44c' : '#4a4238';
+  ctx.strokeStyle = ready ? '#6b4b12' : '#2b2520';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = ready ? '#3a2710' : '#cfc3ae';
+  ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.lineTo(x + 4, y + 1); ctx.lineTo(x + 1.5, y + 1); ctx.lineTo(x + 1.5, y + 4);
+  ctx.lineTo(x - 1.5, y + 4); ctx.lineTo(x - 1.5, y + 1); ctx.lineTo(x - 4, y + 1); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+// A master tower keeps its upgraded picture and flies a small gold pennant from its left shoulder.
+function drawPennant(t, w) {
+  const x = t.x - w * 0.42, top = t.y - 24, wave = Math.sin(performance.now() / 260 + t.c) * 1.5;
+  ctx.strokeStyle = '#3b2a1c'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(x, top + 16); ctx.lineTo(x, top - 2); ctx.stroke();
+  ctx.fillStyle = t.path ? '#c0563f' : '#e0b44c'; ctx.strokeStyle = t.path ? '#5e2419' : '#7a5a1c'; ctx.lineWidth = 1; // gold for the first path, red for the second
+  ctx.beginPath(); ctx.moveTo(x + 1, top - 2); ctx.quadraticCurveTo(x + 6, top + wave, x + 11, top + 2 + wave); ctx.lineTo(x + 1, top + 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+
+// The garrison has no painted tower yet: a cottage from the hamlet set with a red banner over it.
+function drawGarrison(t, s) {
+  const art = t.level > 1 ? 'hs-cottage2' : 'hs-cottage1';
+  if (!ready(art)) return false;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(t.x, t.y + 14, 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+  sprite(art, t.x, t.y + 17, 40 * s);
+  const x = t.x - 16, top = t.y - 18, wave = Math.sin(performance.now() / 300 + t.c) * 1.2;
+  ctx.strokeStyle = '#3b2a1c'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(x, top + 14); ctx.lineTo(x, top - 4); ctx.stroke();
+  ctx.fillStyle = '#a8443a'; ctx.strokeStyle = '#5e2419'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x, top - 4); ctx.lineTo(x + 9, top - 3 + wave); ctx.lineTo(x + 9, top + 4 + wave); ctx.lineTo(x, top + 5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  if (t.level > 2) drawPennant(t, 40);
+  return true;
+}
+// Erwin Teluron, drawn in code until his figurine is painted: a tall smith in a leather apron,
+// hammer in one hand and the ember glowing in the other. A gold ring under him marks the hero.
+function drawHero() {
+  const h = S.hero;
+  if (!h) return;
+  const hs = heroStats(h, S);
+  if (aiming === 'hero' || (h.hp > 0 && S.time < (h.skillUntil || 0))) {
+    ctx.fillStyle = 'rgba(240,180,80,0.07)'; ctx.strokeStyle = 'rgba(240,190,90,0.45)'; ctx.lineWidth = 1.2;
+    ctx.setLineDash(aiming === 'hero' ? [5, 5] : []);
+    ctx.beginPath(); ctx.arc(h.x, h.y, hs.reach, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (h.hp <= 0) {
+    const [hx, hy] = cellCenter(...HEARTH);
+    upright(hx, hy, () => {
+      ctx.fillStyle = 'rgba(20,14,10,0.7)'; ctx.beginPath(); ctx.arc(hx + 18, hy - 18, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f0c060'; ctx.font = 'bold 9px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.ceil(h.down)), hx + 18, hy - 17.5);
+    });
+    return;
+  }
+  const x = h.x, y = h.y + 6;
+  if (h.loosed > 0) h.loosed = Math.max(0, h.loosed - 1 / 60);
+  const bob = h.walking ? Math.abs(Math.sin(S.time * 10)) * 1.5 : 0;
+  const swing = h.swing ? Math.sin(h.swing * 9) : 0;
+  const lit = S.time < (h.skillUntil || 0);
+  upright(x, y, () => {
+    ctx.save();
+    ctx.translate(x, y - bob);
+    ctx.scale(h.face < 0 ? -1.2 : 1.2, 1.2); // a head taller than the militia: he is over six and a half feet
+    // the ring at his feet
+    ctx.strokeStyle = lit ? 'rgba(255,170,60,0.95)' : 'rgba(240,196,90,0.85)'; ctx.lineWidth = 1.6;
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath(); ctx.ellipse(0, bob, 11, 3.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    drawFigure(h.kind, swing, bob, h);
+    ctx.restore();
+    if (lit) for (let i = 0; i < 4; i++) {
+      const a = S.time * 3 + i * 1.6, r = 12 + 4 * Math.sin(S.time * 7 + i);
+      ctx.fillStyle = 'rgba(255,190,80,0.8)'; ctx.beginPath(); ctx.arc(x + Math.cos(a) * r, y - 16 + Math.sin(a) * r * 0.6, 1.6, 0, Math.PI * 2); ctx.fill();
+    }
+    // life and level
+    if (h.hp < hs.maxhp) {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x - 10, y - 44, 20, 3.5);
+      ctx.fillStyle = '#e0b44c'; ctx.fillRect(x - 10, y - 44, 20 * h.hp / hs.maxhp, 3.5);
+    }
+    ctx.fillStyle = '#2a1b12'; ctx.strokeStyle = '#e0b44c'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(x + 11, y - 36, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f3dfa6'; ctx.font = 'bold 7px Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(hs.lv), x + 11, y - 35.6);
+  });
+}
+// A hero's figure, drawn about the origin (feet at 0, bob): the figurine if its picture has
+// loaded, else drawn in code.
+const FIG_W = { erwin: 31, gideon: 29, simonus: 29, pike: 30, fox: 31, eryss: 29 };
+function drawFigure(kind, swing, bob, h) {
+  // The painted figurines (Eric's sheets 6 and 7): the action pose while striking, shooting or
+  // using a skill, Erwin's walk while he moves, else the standing pose.
+  const acting = (h && (h.loosed > 0 || S.time < (h.skillUntil || 0))) || Math.abs(swing) > 0.35;
+  const pose = acting && ready('fg-' + kind + '-act') ? '-act' : kind === 'erwin' && h && h.walking && ready('fg-erwin-walk') ? '-walk' : '';
+  if (sprite('fg-' + kind + pose, 0, bob + 3, FIG_W[kind] || 30)) return;
+  if (kind === 'gideon') { drawGideon(swing, bob, h); return; }
+  if (FIGURES[kind]) { FIGURES[kind](swing, bob, h); return; }
+
+      // legs
+      ctx.fillStyle = '#3a2a1e'; ctx.fillRect(-4.5, -9, 3.5, 9); ctx.fillRect(1, -9, 3.5, 9);
+      // body and apron
+      ctx.fillStyle = '#c9a77c'; ctx.beginPath(); ctx.roundRect(-7, -25, 14, 17, 4); ctx.fill();
+      ctx.fillStyle = '#5a3a24'; ctx.beginPath(); ctx.roundRect(-5.5, -21, 11, 14, 2); ctx.fill();
+      ctx.strokeStyle = '#2c1d12'; ctx.lineWidth = 0.8; ctx.stroke();
+      // head, hair and beard
+      ctx.fillStyle = '#d8a479'; ctx.beginPath(); ctx.arc(0, -29.5, 4.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#4a3020'; ctx.beginPath(); ctx.arc(0, -31, 4.9, Math.PI, 0); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-4, -29); ctx.quadraticCurveTo(0, -21.5, 4, -29); ctx.fill();
+      // ember in the left hand
+      const glow = 0.6 + 0.4 * Math.sin(S.time * 5);
+      ctx.fillStyle = `rgba(255,150,50,${0.35 * glow})`; ctx.beginPath(); ctx.arc(-9, -15, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffcf5a'; ctx.beginPath(); ctx.arc(-9, -15, 2.2, 0, Math.PI * 2); ctx.fill();
+      // hammer in the right hand
+      ctx.save(); ctx.translate(7, -18); ctx.rotate(-0.5 + swing * 0.9);
+      ctx.fillStyle = '#6b4a2c'; ctx.fillRect(-1, -13, 2.2, 15);
+      ctx.fillStyle = '#9aa2a8'; ctx.fillRect(-4.5, -16, 9, 5);
+      ctx.fillStyle = '#5d646a'; ctx.fillRect(-4.5, -12, 9, 1.2);
+      ctx.restore();
+    }
+// Gideon Castell in code until his figurine exists: a lean forestman in a moss-green hooded cloak,
+// the oaken longbow in his hand, drawn when he shoots.
+function drawGideon(swing, bob, h) {
+  ctx.fillStyle = '#3a2e22'; ctx.fillRect(-4, -9, 3, 9); ctx.fillRect(1, -9, 3, 9); // legs
+  ctx.fillStyle = '#4f6a3a'; ctx.beginPath(); ctx.moveTo(-7, -6); ctx.lineTo(-5, -25); ctx.lineTo(5, -25); ctx.lineTo(7, -6); ctx.closePath(); ctx.fill(); // cloak
+  ctx.strokeStyle = '#2c3a20'; ctx.lineWidth = 0.8; ctx.stroke();
+  ctx.fillStyle = '#7a5a36'; ctx.fillRect(-5, -15, 10, 2); // belt
+  ctx.fillStyle = '#d2a07a'; ctx.beginPath(); ctx.arc(0, -28.5, 4.2, 0, Math.PI * 2); ctx.fill(); // face
+  ctx.fillStyle = '#3f5530'; ctx.beginPath(); ctx.arc(0, -29.5, 5, Math.PI * 0.95, Math.PI * 2.05); ctx.fill(); // hood
+  const draw = h.loosed > 0 ? 1 : 0.4;
+  ctx.strokeStyle = '#8a6236'; ctx.lineWidth = 1.8; // the oaken longbow
+  ctx.beginPath(); ctx.arc(8, -17, 11, -Math.PI / 2 - 0.9, Math.PI / 2 + 0.9 - Math.PI, true); ctx.stroke();
+  ctx.strokeStyle = 'rgba(240,230,200,.8)'; ctx.lineWidth = 0.6;
+  ctx.beginPath(); ctx.moveTo(8 + Math.cos(-Math.PI / 2 - 0.9) * 11, -17 + Math.sin(-Math.PI / 2 - 0.9) * 11); ctx.lineTo(8 - 4 * draw, -17); ctx.lineTo(8 + Math.cos(Math.PI / 2 + 0.9 - Math.PI) * 11, -17 - Math.sin(Math.PI / 2 + 0.9 - Math.PI) * 11); ctx.stroke();
+  if (swing) { ctx.strokeStyle = '#c9d0d4'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(5, -16); ctx.lineTo(13, -26 + swing * 6); ctx.stroke(); } // Thenmore
+}
+// Simonus, the Fox and Pike in code until their figurines exist, drawn from their Solitary Warden
+// portraits: the bard in a brown travelling cloak with a lute; Pike in a wide plumed hat and a red
+// coat with a cutlass; the Fox hooded in dark green, a fox mask at the belt.
+const FIGURES = {
+  simonus(swing, bob, h) {
+    ctx.fillStyle = '#3a2e22'; ctx.fillRect(-4, -9, 3, 9); ctx.fillRect(1, -9, 3, 9);
+    ctx.fillStyle = '#6a5038'; ctx.beginPath(); ctx.moveTo(-8, -5); ctx.lineTo(-5, -25); ctx.lineTo(5, -25); ctx.lineTo(8, -5); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.fillStyle = '#d9b48c'; ctx.beginPath(); ctx.arc(0, -28.5, 4.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1e1a18'; ctx.beginPath(); ctx.arc(0, -30, 4.5, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+    // the lute across the chest, strummed when the song is up
+    const strum = S.time < (h.skillUntil || 0) || h.swing ? Math.sin(S.time * 14) * 0.08 : 0;
+    ctx.save(); ctx.translate(-1, -15); ctx.rotate(-0.6 + strum);
+    ctx.fillStyle = '#a0682e'; ctx.beginPath(); ctx.ellipse(0, 3, 4.5, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#5a3a1a'; ctx.beginPath(); ctx.arc(0, 3, 1.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7a4a22'; ctx.fillRect(-0.9, -10, 1.8, 9);
+    ctx.restore();
+    if (HEROES.simonus.song) { // a few notes drifting up
+      ctx.fillStyle = 'rgba(255,230,160,0.8)'; ctx.font = 'bold 6px serif'; ctx.textAlign = 'center';
+      for (let i = 0; i < 2; i++) { const k = (S.time * 0.6 + i * 0.5) % 1; ctx.globalAlpha = 1 - k; ctx.fillText('♪', 8 + i * 4, -26 - k * 14); }
+      ctx.globalAlpha = 1;
+    }
+  },
+  pike(swing, bob, h) {
+    ctx.fillStyle = '#2e241c'; ctx.fillRect(-5, -9, 4, 9); ctx.fillRect(1, -9, 4, 9);
+    ctx.fillStyle = '#7a2e26'; ctx.beginPath(); ctx.roundRect(-8, -25, 16, 19, 4); ctx.fill();
+    ctx.strokeStyle = '#3e1612'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.fillStyle = '#d8c79c'; ctx.fillRect(-2, -24, 4, 8); // shirt
+    ctx.fillStyle = '#c8a070'; ctx.beginPath(); ctx.arc(0, -29, 4.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e8e2d6'; ctx.beginPath(); ctx.moveTo(-3, -28); ctx.quadraticCurveTo(0, -22.5, 3, -28); ctx.fill(); // grey beard
+    ctx.fillStyle = '#4a2a2a'; ctx.beginPath(); ctx.ellipse(0, -32.5, 9.5, 2.4, -0.08, 0, Math.PI * 2); ctx.fill(); // the wide hat
+    ctx.beginPath(); ctx.ellipse(0, -35, 5, 3.4, 0, Math.PI, 0); ctx.fill();
+    ctx.strokeStyle = '#1c1414'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(3, -36); ctx.quadraticCurveTo(9, -41, 13, -37); ctx.stroke(); // plume
+    ctx.save(); ctx.translate(8, -17); ctx.rotate(-0.4 + swing * 1.1); // cutlass
+    ctx.strokeStyle = '#c9d0d4'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(3, -7, 1, -14); ctx.stroke();
+    ctx.fillStyle = '#c9962e'; ctx.fillRect(-2, -1, 4, 2);
+    ctx.restore();
+  },
+  // Eryss, warden of Greyveil: a dark blue gown and grey cloak, silver at the brow, a pale ward-light
+  // in one hand.
+  eryss(swing, bob, h) {
+    ctx.fillStyle = '#2c3550'; ctx.beginPath(); ctx.moveTo(-7, 0); ctx.lineTo(-5, -24); ctx.lineTo(5, -24); ctx.lineTo(7, 0); ctx.closePath(); ctx.fill(); // gown
+    ctx.fillStyle = '#6f727a'; ctx.beginPath(); ctx.moveTo(-8, -2); ctx.lineTo(-6, -25); ctx.lineTo(-2, -25); ctx.lineTo(-4, -2); ctx.closePath(); ctx.fill(); // cloak
+    ctx.strokeStyle = '#161b2a'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.fillStyle = '#e0b894'; ctx.beginPath(); ctx.arc(0, -28.5, 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3a2a22'; ctx.beginPath(); ctx.arc(0, -29.5, 4.6, Math.PI * 0.9, Math.PI * 2.1); ctx.fill(); // hair
+    ctx.fillRect(-4.6, -29, 2, 7); ctx.fillRect(2.6, -29, 2, 7);
+    ctx.strokeStyle = '#d8dde4'; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(0, -29.5, 4.4, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); // silver circlet
+    const glow = 0.6 + 0.4 * Math.sin(S.time * 3 + 1);
+    ctx.fillStyle = `rgba(190,220,255,${0.35 * glow})`; ctx.beginPath(); ctx.arc(8, -16 - swing * 2, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#eef6ff'; ctx.beginPath(); ctx.arc(8, -16 - swing * 2, 2, 0, Math.PI * 2); ctx.fill();
+  },
+  fox(swing, bob, h) {
+    ctx.fillStyle = '#1f2420'; ctx.fillRect(-4, -9, 3, 9); ctx.fillRect(1, -9, 3, 9);
+    ctx.fillStyle = '#26332a'; ctx.beginPath(); ctx.moveTo(-6, -6); ctx.lineTo(-5, -25); ctx.lineTo(5, -25); ctx.lineTo(6, -6); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#0e1410'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.fillStyle = '#d2a07a'; ctx.beginPath(); ctx.arc(0, -28.5, 4.1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1c241e'; ctx.beginPath(); ctx.arc(0, -29.5, 5, Math.PI * 0.95, Math.PI * 2.05); ctx.fill(); // hood
+    // the fox mask at the belt
+    ctx.fillStyle = '#c4602a'; ctx.beginPath(); ctx.moveTo(-4, -14); ctx.lineTo(-3, -19); ctx.lineTo(-1, -16); ctx.lineTo(1, -16); ctx.lineTo(3, -19); ctx.lineTo(4, -14); ctx.lineTo(0, -10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f2e2c8'; ctx.beginPath(); ctx.moveTo(-2, -13); ctx.lineTo(0, -10.5); ctx.lineTo(2, -13); ctx.fill();
+    // two knives, quick
+    for (const sd of [-1, 1]) {
+      ctx.save(); ctx.translate(sd * 7, -16); ctx.rotate(sd * (0.5 + swing * 1.3));
+      ctx.strokeStyle = '#d0d6da'; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -7); ctx.stroke();
+      ctx.restore();
+    }
+  },
+};
+function drawPlotHint(x, y, c, r) {
+  const t = performance.now() / 1000 + (c * 0.37 + r * 0.61);
+  const k = 0.5 + 0.5 * Math.sin(t * 2.6);
+  ctx.strokeStyle = `rgba(244,200,96,${0.25 + 0.45 * k})`; ctx.lineWidth = 1.6 + k;
+  ctx.beginPath(); ctx.ellipse(x, y + 7, 13 + 3 * k, 6 + 1.5 * k, 0, 0, Math.PI * 2); ctx.stroke();
+  const rise = (t * 0.6) % 1; // a spark drifting up from the plot
+  ctx.fillStyle = `rgba(255,225,140,${0.8 * (1 - rise)})`;
+  ctx.beginPath(); ctx.arc(x + Math.sin(t * 3) * 3, y + 4 - rise * 16, 1.6, 0, Math.PI * 2); ctx.fill();
+}
+// Eryss's ward on the road: a faint ring round her, and a brighter one where her skill closed it.
+function drawWard() {
+  const h = S.hero;
+  if (h && h.hp > 0 && HEROES[h.kind].ward) {
+    ctx.strokeStyle = 'rgba(170,205,250,0.28)'; ctx.lineWidth = 1; ctx.setLineDash([3, 5]);
+    ctx.beginPath(); ctx.arc(h.x, h.y, HEROES[h.kind].ward.range, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const z = S.wardZone;
+  if (z && S.time < z.until) {
+    const k = 0.7 + 0.3 * Math.sin(S.time * 6);
+    ctx.fillStyle = `rgba(150,195,250,${0.1 * k})`; ctx.strokeStyle = `rgba(190,220,255,${0.6 * k})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+// A hero you didn't choose, on the road for a moment: fades in, strikes, says a line, fades out.
+function drawCameo() {
+  const c = S.cameo;
+  if (!c) return;
+  const a = Math.min(1, c.t / 0.35, (CAMEO.stay - c.t) / 0.5);
+  upright(c.x, c.y + 6, () => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, a);
+    ctx.translate(c.x, c.y + 6);
+    ctx.scale(1.15, 1.15);
+    ctx.strokeStyle = 'rgba(240,196,90,0.85)'; ctx.lineWidth = 1.4; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.ellipse(0, 0, 11, 3.6, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    drawFigure(c.kind, c.struck && c.t < CAMEO.strikeAt + 0.4 ? Math.sin(c.t * 12) : 0, 0, { loosed: c.t > CAMEO.strikeAt && c.t < CAMEO.strikeAt + 0.3 ? 1 : 0, skillUntil: 0, swing: 0 });
+    ctx.restore();
+  });
+}
+// A hero's spoken line: a small parchment bubble over them, held a moment, then fading.
+function drawBark(tx) {
+  const h = tx.cameo ? S.cameo : S.hero, x = h ? h.x : tx.x, y = (h ? h.y : tx.y) - 50;
+  const life = tx.life || 1.8, a = Math.min(1, (life - tx.t) / 0.35, tx.t / 0.12);
+  upright(x, y, () => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, a);
+    ctx.font = 'bold 9.5px Nunito, sans-serif';
+    const mt = ctx.measureText ? ctx.measureText(tx.text) : null;
+    const w = ((mt && mt.width) || tx.text.length * 5) + 12, hgt = 15;
+    ctx.fillStyle = 'rgba(247,238,215,0.96)'; ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 1;
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x - w / 2, y - hgt, w, hgt, 7); else ctx.rect(x - w / 2, y - hgt, w, hgt); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 4, y - 0.5); ctx.lineTo(x, y + 5); ctx.lineTo(x + 4, y - 0.5); ctx.fill();
+    ctx.fillStyle = '#2b2118'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(tx.text, x, y - hgt / 2 + 0.5);
+    ctx.restore();
+  });
+}
+// Heroes speak now and then: when moved, on their skill, when they fall. Not every move, so it stays fresh.
+const barkTurn = {};
+let lastBark = -99;
+const midTried = {}; // the halfway scenes already offered this session
+const laterBarks = []; // lines that wait a beat: a hero's answer to a cameo, a word as a boss arrives
+function barkFrom(events) {
+  for (const e of events) {
+    if (e.type === 'cameo' && S.cameo && CAMEOS[e.kind]) {
+      const lines = CAMEOS[e.kind], i = (barkTurn['cameo' + e.kind] = ((barkTurn['cameo' + e.kind] ?? -1) + 1) % lines.length);
+      S.texts = S.texts.filter((t) => !t.bark);
+      S.texts.push({ x: S.cameo.x, y: S.cameo.y, text: lines[i], t: 0, life: 2.4, bark: true, cameo: true });
+      const key = cameoKey(e.kind, i);
+      if (voiceOn && VOICED.has(key) && !sound.speaking()) sound.voice(`voice/${key}.mp3`);
+      // The hero you chose answers, a beat later.
+      const h0 = S.hero, R = h0 && CAMEO_REPLIES[h0.kind];
+      if (R && !h0.down) {
+        const own = R[e.kind];
+        const j = own ? 0 : (barkTurn['reply' + h0.kind] = ((barkTurn['reply' + h0.kind] ?? -1) + 1) % R.any.length);
+        laterBarks.push({ at: S.time + 2.5, text: own || R.any[j], key: replyKey(h0.kind, e.kind, j) });
+      }
+    }
+    if (e.type === 'bossenter' && S.hero && !S.hero.down && S.boss && BOSS_LINES[S.hero.kind]) {
+      const L = BOSS_LINES[S.hero.kind];
+      laterBarks.push({ at: S.time + 3.2, text: L[S.boss.type] || L.any, key: bossLineKey(S.hero.kind, S.boss.type) });
+    }
+  }
+  const h = S.hero;
+  if (!h) return;
+  for (let k = laterBarks.length - 1; k >= 0; k--) {
+    const b = laterBarks[k];
+    if (S.time < b.at) continue;
+    laterBarks.splice(k, 1);
+    if (h.down || S.phase !== 'wave') continue;
+    lastBark = S.time;
+    S.texts = S.texts.filter((t) => !t.bark);
+    S.texts.push({ x: h.x, y: h.y, text: b.text, t: 0, life: 2.4, bark: true });
+    if (voiceOn && VOICED.has(b.key) && !sound.speaking()) sound.voice(`voice/${b.key}.mp3`);
+  }
+  for (const e of events) {
+    if (e.cameo) continue;
+    const when = e.type === 'heromove' ? 'move' : e.type === 'heroskill' ? 'skill' : e.type === 'herodown' ? 'down' : null;
+    if (!when || !BARKS[h.kind]) continue;
+    if (when === 'move' && (S.time - lastBark < 8 || Math.random() < 0.4)) continue;
+    const lines = BARKS[h.kind][when], i = (barkTurn[h.kind + when] = ((barkTurn[h.kind + when] ?? -1) + 1) % lines.length);
+    lastBark = S.time;
+    S.texts = S.texts.filter((t) => !t.bark);
+    S.texts.push({ x: h.x, y: h.y, text: lines[i], t: 0, life: 1.9, bark: true });
+    const key = barkKey(h.kind, when, i);
+    if (voiceOn && VOICED.has(key) && !sound.speaking()) sound.voice(`voice/${key}.mp3`);
+  }
+}
+// Its men, standing on the road at their post: side by side, facing the gate.
+function drawMen() {
+  for (const t of S.towers) {
+    if (!POSTED[t.kind]) continue;
+    const post = S.phase === 'wave' ? t.post : postOf(S, t);
+    if (post === null || post === undefined) continue;
+    const [px, py] = pointAt(S, post);
+    const d = stats(t, S);
+    const men = t.men || Array.from({ length: d.men }, () => ({ hp: d.mhp }));
+    const [ax, ay] = pointAt(S, Math.max(0, post - 6));
+    const flip = ax > px; // face the way the foes come from
+    men.forEach((m, i) => {
+      if (m.hp <= 0) return;
+      const off = (i - (men.length - 1) / 2) * 13;
+      const x = px + off * 0.7, y = py + 6 + (i % 2 ? -3 : 3);
+      upright(x, y, () => {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath(); ctx.ellipse(x, y, 6, 2, 0, 0, Math.PI * 2); ctx.fill();
+        if (!sprite('fg-militia', x, y, 22, flip)) { ctx.fillStyle = '#a8443a'; ctx.beginPath(); ctx.arc(x, y - 7, 5, 0, Math.PI * 2); ctx.fill(); }
+        if (m.hp < d.mhp) {
+          ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x - 7, y - 30, 14, 3);
+          ctx.fillStyle = '#7fbf6a'; ctx.fillRect(x - 7, y - 30, 14 * m.hp / d.mhp, 3);
+        }
+      });
+    });
+  }
+}
+
+// Mastery: a gold ring at the tower's foot and a small gold star over it.
+function drawMastery(t) {
+  const pulse = 0.55 + 0.25 * Math.sin(performance.now() / 400 + t.c);
+  ctx.strokeStyle = `rgba(240,196,90,${pulse})`; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.ellipse(t.x, t.y + 14, 19, 6, 0, 0, Math.PI * 2); ctx.stroke();
+  const x = t.x - 14, y = t.y - 24;
+  ctx.fillStyle = '#f0c766'; ctx.strokeStyle = '#7a5219'; ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const r = i % 2 ? 2.4 : 5.5, a = -Math.PI / 2 + (i * Math.PI) / 5; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+// A master tower whose ability is ready, in a wave: a gold spark on its right shoulder, gently pulsing.
+function drawAbilityReady(t) {
+  const k = 0.75 + 0.25 * Math.sin(performance.now() / 260 + t.r);
+  const x = t.x + 14, y = t.y - 22;
+  ctx.fillStyle = `rgba(255,214,120,${0.35 * k})`;
+  ctx.beginPath(); ctx.arc(x, y, 8 * k, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffe9a8'; ctx.strokeStyle = '#7a3d0a'; ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) { const r = i % 2 ? 1.8 : 5, a = (i * Math.PI) / 4; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+function drawTower(t) {
+  const p = t.pop;
+  const s = p < 1 ? 1 + Math.sin(p * Math.PI) * 0.25 - (1 - p) * 0.6 : 1; // settles with a little weight
+  // Pieces from Eric's first sheet (wellon-art-kit sheets/dtr-01-towers.png), drawn at one shared scale.
+  // The master forms have their own pictures; until one loads, the upgraded one with a pennant stands in.
+  const master = t.level > 2 ? `tw-${t.kind}3${t.path ? 'b' : 'a'}` : null;
+  const art = master && ready(master) ? master : 'tw-' + t.kind + (t.level > 1 ? '2' : '');
+  if (t.kind === 'garrison' && !ready(art) && drawGarrison(t, s)) return;
+  if (ready(art)) {
+    const w = TOWER_W[art] * s;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(t.x, t.y + 14, 17, 5, 0, 0, Math.PI * 2); ctx.fill();
+    if (t.fired > 0 && t.kind === 'signal') { ctx.globalAlpha = 0.5; sprite(art, t.x, t.y + 17, w * 1.04); ctx.globalAlpha = 1; }
+    sprite(art, t.x, t.y + 17 + (t.fired > 0 && t.kind === 'ballista' ? 1 : 0), w);
+    if (t.level > 2 && art !== master) drawPennant(t, w);
+    if (t.level > 3) drawMastery(t);
+    if (abilityReady(S, t)) drawAbilityReady(t);
+    return;
+  }
+  sprite('hs-plot1', t.x, t.y + 15, 38);
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  ctx.scale(s, s);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(0, 12, 17, 6, 0, 0, Math.PI * 2); ctx.fill();
+  if (t.kind === 'watch') {
+    ctx.fillStyle = C.boneDark;
+    ctx.fillRect(-12, -10, 24, 22);
+    ctx.fillStyle = C.bone;
+    ctx.fillRect(-12, -10, 24, 18);
+    ctx.fillStyle = C.pine;
+    ctx.beginPath(); ctx.moveTo(-15, -10); ctx.lineTo(0, -24); ctx.lineTo(15, -10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#2b2721';
+    ctx.fillRect(-3, -4, 6, 8);
+    if (t.level > 1) { ctx.fillStyle = '#5d605a'; ctx.fillRect(-12, 6, 24, 4); }
+  } else if (t.kind === 'ballista') {
+    ctx.fillStyle = C.boneDark;
+    ctx.fillRect(-11, -2, 22, 14);
+    ctx.fillStyle = C.bone;
+    ctx.fillRect(-11, -2, 22, 10);
+    ctx.strokeStyle = C.pine; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-16, -6); ctx.quadraticCurveTo(0, -18 + t.fired * 20, 16, -6); ctx.stroke();
+    ctx.strokeStyle = C.bone; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, -20); ctx.stroke();
+    if (t.level > 1) { ctx.fillStyle = '#5d605a'; ctx.fillRect(-11, 8, 22, 4); }
+  } else {
+    ctx.fillStyle = C.boneDark;
+    ctx.beginPath(); ctx.arc(0, 2, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = C.bone;
+    ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = t.fired > 0 ? C.chips : C.pine;
+    ctx.beginPath(); ctx.arc(0, 0, 5 + t.fired * 20, 0, Math.PI * 2); ctx.fill();
+    if (t.level > 1) { ctx.strokeStyle = '#5d605a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  ctx.restore();
+}
+
+const LOOK = {
+  processed: { r: 9, body: '#8c8f88', dark: '#5d605a', eyes: '#0b0b0b' }, // grey, black eyes
+  deserter: { r: 8, body: '#7a5a3a', dark: '#4e3824', eyes: '#f4ead6', sash: '#a8443a' }, // leather, red sash
+  breck: { r: 15, body: '#7d2a26', dark: '#4f1a17', eyes: '#f4ead6', crown: '#e0b04a' }, // crimson, gold
+  auger: { r: 8, body: '#8a6a3c', dark: '#5e4524', eyes: '#f0b43c', beak: '#d9b25a', wing: '#6e5330' }, // brown feathers, bird head
+  greatauger: { r: 18, body: '#6b4a2a', dark: '#46301a', eyes: '#f0b43c', beak: '#d9b25a', wing: '#4f371f' },
+  golem: { r: 11, body: '#8d8a82', dark: '#5f5c55', eyes: '#e8b25a', stone: true }, // rough grey blocks
+  dreid: { r: 15, body: '#3b4150', dark: '#22262f', eyes: '#a9d3f2', hood: '#2a2f3a' }, // dark cloak, cold eyes
+  vile: { r: 19, body: '#2c3138', dark: '#14171b', eyes: '#d24a3a', helm: '#5b6b78' }, // dark hydrium armour
+  hound: { r: 7, body: '#6f716b', dark: '#3e403b', eyes: '#d8e05a', hound: true }, // lean grey, yellow eyes
+  mender: { r: 9, body: '#8e978a', dark: '#5c6558', eyes: '#cfe8c0', hood: '#5f6b5a' }, // grey-green hood, pale eyes
+  ironclad: { r: 11, body: '#3d4650', dark: '#232a31', eyes: '#d24a3a', helm: '#6a7a88' }, // hydrium plate
+};
+// Wither hounds: a low grey body, long head, legs going like a clock wound too tight.
+function drawHound(e, t) {
+  const L = LOOK.hound, r = L.r;
+  const ex = turned ? e.y : e.x;
+  if (e.lastX !== undefined && Math.abs(ex - e.lastX) > 0.01) e.face = ex < e.lastX ? -1 : 1;
+  e.lastX = ex;
+  const face = e.face || 1, run = e.stun > 0 ? 0 : Math.sin(t * 22 + e.bob);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(e.x, e.y + 6, 10, 3, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save(); ctx.translate(e.x, e.y + Math.abs(run) * -1.2); ctx.scale(face, 1);
+  ctx.strokeStyle = L.dark; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-5, 1); ctx.lineTo(-5 - run * 3, 6); ctx.moveTo(5, 1); ctx.lineTo(5 + run * 3, 6); ctx.stroke();
+  ctx.fillStyle = e.hit > 0 ? '#f4ead6' : L.body;
+  ctx.beginPath(); ctx.ellipse(0, 0, r + 2, r * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(r + 1, -3, 5, 3.2, -0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = L.dark;
+  ctx.beginPath(); ctx.moveTo(r - 1, -6); ctx.lineTo(r + 1, -10); ctx.lineTo(r + 3, -5); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-r - 1, -1); ctx.quadraticCurveTo(-r - 6, -6 + run * 2, -r - 8, -4); ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.fillStyle = L.eyes; ctx.beginPath(); ctx.arc(r + 3, -4, 1.2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, 12, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 9, e.y - 14, 18, 3);
+  ctx.fillStyle = C.hp; ctx.fillRect(e.x - 9, e.y - 14, 18 * Math.max(0, e.hp / e.maxHp), 3);
+}
+
+// Stone golems: a stack of rough blocks with heavy fists, slow on its feet.
+function drawGolem(e, t) {
+  const L = LOOK.golem;
+  const r = L.r;
+  const step = Math.sin(t * 5 + e.bob) * (e.stun > 0 ? 0 : 1.2);
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(e.x, e.y + r + 2, r * 1.1, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  const stone = e.hit > 0 ? '#f4ead6' : L.body;
+  const block = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); ctx.strokeStyle = L.dark; ctx.lineWidth = 1.2; ctx.strokeRect(x, y, w, h); };
+  block(-7, 4 + step, 6, 8, L.dark); block(1, 4 - step, 6, 8, L.dark); // legs
+  block(-r, -6, r * 2, 12, stone); // body
+  block(-r - 5, -4 + step, 5, 11, stone); block(r, -4 - step, 5, 11, stone); // fists
+  block(-6, -16, 12, 10, stone); // head
+  ctx.strokeStyle = L.dark; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-4, -4); ctx.lineTo(0, 0); ctx.lineTo(-2, 5); ctx.stroke(); // a crack
+  ctx.fillStyle = L.eyes;
+  ctx.fillRect(-4, -12, 2.5, 2); ctx.fillRect(1.5, -12, 2.5, 2);
+  if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, -2, r + 6, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.fillStyle = C.hpBack; ctx.fillRect(-11, -24, 22, 3);
+  ctx.fillStyle = C.hp; ctx.fillRect(-11, -24, 22 * Math.max(0, e.hp / e.maxHp), 3);
+  ctx.restore();
+}
+
+// Eric's figurines, one per foe; the Processed come as villagers or as old soldiers.
+const FIG = { processed: ['fg-processed', 26], deserter: ['fg-deserter', 26], auger: ['fg-auger', 30], greatauger: ['fg-greatauger', 54],
+  golem: ['fg-golem', 32], breck: ['fg-breck', 40], dreid: ['fg-dreid', 46], vile: ['fg-vile', 48],
+  hound: ['fg-hound', 30], mender: ['fg-mender', 26], ironclad: ['fg-ironclad', 30] }; // the last three from Eric's sheet 7
+// How each kind of foe goes: dust and a pale wisp for the Processed, feathers for Augers,
+// stone chips for golems, a wide dark burst for a boss driven off.
+const DEATH = { processed: ['#c8c8be', 'wisp'], deserter: ['#a5865e', 'dust'], auger: ['#8a6a3c', 'feathers'], greatauger: ['#6b4a2a', 'feathers'],
+  golem: ['#8d8a82', 'stones'], breck: ['#7d2a26', 'boss'], dreid: ['#3b4150', 'boss'], vile: ['#2c3138', 'boss'],
+  hound: ['#6f716b', 'dust'], mender: ['#8e978a', 'wisp'], ironclad: ['#3d4650', 'stones'] };
+function drawDeath(f, k) {
+  const [col, how] = DEATH[f.kind] || ['#c8c8be', 'dust'];
+  const a = 1 - k, seed = (f.x * 7 + f.y * 13) % 6.28;
+  ctx.save();
+  ctx.globalAlpha = 0.45 * a; ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(f.x, f.y + 6, (f.boss ? 18 : 6) + (f.boss ? 40 : 14) * k, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = a;
+  const n = f.boss ? 14 : 7;
+  for (let i = 0; i < n; i++) {
+    const ang = seed + (i / n) * Math.PI * 2, r = (f.boss ? 50 : 18) * k;
+    const x = f.x + Math.cos(ang) * r, y = f.y + Math.sin(ang) * r * 0.6 - (how === 'feathers' ? 6 * k : 0) + (how === 'stones' ? 14 * k * k : 0);
+    ctx.fillStyle = col;
+    if (how === 'feathers') { ctx.beginPath(); ctx.ellipse(x, y, 4, 1.6, ang + k * 3, 0, Math.PI * 2); ctx.fill(); }
+    else if (how === 'stones') ctx.fillRect(x - 2, y - 2, 4, 4);
+    else { ctx.beginPath(); ctx.arc(x, y, (f.boss ? 4 : 2.2) * a + 0.5, 0, Math.PI * 2); ctx.fill(); }
+  }
+  if (how === 'wisp') { // a pale wisp rising: what was taken, let go
+    ctx.globalAlpha = 0.6 * a; ctx.fillStyle = '#eef2f4';
+    ctx.beginPath(); ctx.ellipse(f.x, f.y - 6 - 26 * k, 3 + 2 * k, 6 + 4 * k, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// A white silhouette of a sprite, made once, for the flash when a foe is struck.
+function flashOf(n) {
+  const key = n + '#flash';
+  if (ART[key]) return key;
+  const img = ART[n];
+  if (typeof document === 'undefined' || !document.createElement) return n;
+  const c = document.createElement('canvas');
+  if (!c.getContext) return n;
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext('2d');
+  if (!g) return n;
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = '#fff6e0'; g.fillRect(0, 0, c.width, c.height);
+  c.complete = true; c.naturalWidth = img.naturalWidth; c.naturalHeight = img.naturalHeight;
+  ART[key] = c;
+  return key;
+}
+
+function figure(e, t) {
+  const f = FIG[e.type];
+  if (!f) return false;
+  const n = e.type === 'processed' && Math.floor(e.bob * 10) % 3 === 1 ? 'fg-soldier' : f[0];
+  if (!ready(n)) return false;
+  const boss = ENEMIES[e.type].boss, w = f[1];
+  const bob = Math.sin(t * (boss ? 4 : e.type === 'golem' ? 3 : 9) + e.bob) * (e.stun > 0 ? 0 : 1.3);
+  const lift = e.air > 0 ? (boss ? 18 : 14) : 0;
+  const ex = turned ? e.y : e.x; // which way it walks across the screen
+  if (e.lastX !== undefined && Math.abs(ex - e.lastX) > 0.01) e.faceLeft = ex < e.lastX;
+  e.lastX = ex;
+  const foot = e.y + w * 0.42;
+  ctx.fillStyle = lift ? 'rgba(0,0,0,0.18)' : 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(e.x, foot - 2, w * 0.34, w * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+  const squash = e.hit > 0 ? 1 - e.hit * 0.6 : 1; // a little squash when struck
+  sprite(n, e.x, foot + bob - lift, w * (2 - squash), !!e.faceLeft);
+  if (e.hit > 0) { ctx.globalAlpha = Math.min(1, e.hit / 0.12) * 0.75; sprite(flashOf(n), e.x, foot + bob - lift, w * (2 - squash), !!e.faceLeft); ctx.globalAlpha = 1; }
+  const top = foot - lift - w * 1.15;
+  if (e.stun > 0) { // a thin blue ring at the feet
+    ctx.strokeStyle = 'rgba(127,178,230,0.7)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.ellipse(e.x, foot - 2 - lift, w * 0.36, w * 0.14, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (!boss) {
+    ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, top - 4, 20, 3);
+    ctx.fillStyle = C.hp; ctx.fillRect(e.x - 10, top - 4, 20 * Math.max(0, e.hp / e.maxHp), 3);
+  }
+  return true;
+}
+function drawEnemy(e, t) {
+  if (figure(e, t)) return;
+  if (e.type === 'deserter' && ready('ic-raider')) {
+    const bob = Math.sin(t * 10 + e.bob) * (e.stun > 0 ? 0 : 1.2);
+    const ex = turned ? e.y : e.x; // which way it walks across the screen
+    const flip = e.lastX !== undefined && ex < e.lastX - 0.01;
+    if (e.lastX !== undefined && Math.abs(ex - e.lastX) > 0.01) e.faceLeft = flip;
+    e.lastX = ex;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(e.x, e.y + 10, 9, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+    if (e.hit > 0) ctx.globalAlpha = 0.6;
+    sprite('ic-raider', e.x, e.y + 12 + bob, 28, !!e.faceLeft);
+    ctx.globalAlpha = 1;
+    if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, 13, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, e.y - 22, 20, 3);
+    ctx.fillStyle = C.hp; ctx.fillRect(e.x - 10, e.y - 22, 20 * Math.max(0, e.hp / e.maxHp), 3);
+    return;
+  }
+  if (LOOK[e.type].hound) { drawHound(e, t); return; }
+  if (LOOK[e.type].beak) { drawAuger(e, t); return; }
+  if (LOOK[e.type].stone) { drawGolem(e, t); return; }
+  const L = LOOK[e.type];
+  const r = L.r;
+  const bob = Math.sin(t * (ENEMIES[e.type].boss ? 4 : 8) + e.bob) * (e.stun > 0 ? 0 : 1.5);
+  ctx.save();
+  ctx.translate(e.x, e.y + bob);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(0, r + 1 - bob, r, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = e.hit > 0 ? '#f4ead6' : L.body;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = L.dark;
+  ctx.beginPath(); ctx.arc(0, r / 3, r, 0.15 * Math.PI, 0.85 * Math.PI); ctx.fill();
+  if (L.sash) { ctx.strokeStyle = L.sash; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(-r + 1, -2); ctx.lineTo(r - 2, 5); ctx.stroke(); }
+  if (L.crown) {
+    ctx.fillStyle = L.crown;
+    ctx.beginPath(); ctx.moveTo(-8, -r + 2); ctx.lineTo(-8, -r - 6); ctx.lineTo(-4, -r - 2); ctx.lineTo(0, -r - 8);
+    ctx.lineTo(4, -r - 2); ctx.lineTo(8, -r - 6); ctx.lineTo(8, -r + 2); ctx.closePath(); ctx.fill();
+  }
+  if (L.hood) { // a deep hood over the head
+    ctx.fillStyle = L.hood;
+    ctx.beginPath(); ctx.moveTo(-r, 2); ctx.quadraticCurveTo(-r, -r - 8, 0, -r - 10); ctx.quadraticCurveTo(r, -r - 8, r, 2);
+    ctx.quadraticCurveTo(0, -r * 0.6, -r, 2); ctx.fill();
+  }
+  if (L.helm) { // a closed helm with a visor slit, and a faint gleam
+    ctx.fillStyle = L.helm;
+    ctx.beginPath(); ctx.arc(0, -3, r * 0.75, Math.PI, 0); ctx.lineTo(r * 0.75, 2); ctx.lineTo(-r * 0.75, 2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(200,225,240,0.35)';
+    ctx.beginPath(); ctx.arc(-r * 0.3, -r * 0.55, r * 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#0b0b0b'; ctx.fillRect(-r * 0.6, -4, r * 1.2, 3);
+  }
+  ctx.fillStyle = L.eyes;
+  const ey = r * 0.33;
+  ctx.beginPath(); ctx.arc(-ey, -2, r > 10 ? 2.4 : 1.8, 0, Math.PI * 2); ctx.arc(ey, -2, r > 10 ? 2.4 : 1.8, 0, Math.PI * 2); ctx.fill();
+  if (e.stun > 0) {
+    ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, r + 3, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (!ENEMIES[e.type].boss) { // the boss has its own bar at the top
+    const w = 20;
+    ctx.fillStyle = C.hpBack; ctx.fillRect(-w / 2, -r - 7, w, 3);
+    ctx.fillStyle = C.hp; ctx.fillRect(-w / 2, -r - 7, w * Math.max(0, e.hp / e.maxHp), 3);
+  }
+  ctx.restore();
+}
+
+// Augers: bird-headed, wings folded on the road and spread when they take to the air.
+function drawAuger(e, t) {
+  const L = LOOK[e.type];
+  const r = L.r;
+  const boss = ENEMIES[e.type].boss;
+  const lift = e.air > 0 ? (boss ? 18 : 14) : 0;
+  const bob = Math.sin(t * (boss ? 4 : 9) + e.bob) * (e.stun > 0 ? 0 : 1.4);
+  const ex = turned ? e.y : e.x;
+  if (e.lastX !== undefined && Math.abs(ex - e.lastX) > 0.01) e.face = ex < e.lastX ? -1 : 1;
+  e.lastX = ex;
+  const face = e.face || -1;
+  ctx.fillStyle = lift ? 'rgba(0,0,0,0.18)' : 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(e.x, e.y + r + 1, r * (lift ? 0.8 : 1), r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.translate(e.x, e.y - lift + bob);
+  const flap = lift ? Math.sin(t * 18 + e.bob) * 0.6 : 0;
+  ctx.fillStyle = L.wing;
+  for (const side of [-1, 1]) {
+    ctx.save(); ctx.scale(side, 1); ctx.rotate(lift ? -0.5 + flap : 0.6);
+    ctx.beginPath(); ctx.ellipse(r * 0.7, 0, lift ? r * 1.5 : r * 0.7, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = e.hit > 0 ? '#f4ead6' : L.body;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = L.dark;
+  ctx.beginPath(); ctx.arc(0, r / 3, r, 0.15 * Math.PI, 0.85 * Math.PI); ctx.fill();
+  ctx.fillStyle = e.hit > 0 ? '#f4ead6' : L.body;
+  ctx.beginPath(); ctx.arc(face * r * 0.35, -r * 0.8, r * 0.58, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = L.beak;
+  ctx.beginPath(); ctx.moveTo(face * r * 0.75, -r * 0.98); ctx.lineTo(face * r * 1.55, -r * 0.7); ctx.lineTo(face * r * 0.75, -r * 0.5); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = L.eyes;
+  ctx.beginPath(); ctx.arc(face * r * 0.5, -r * 0.9, r > 10 ? 2.4 : 1.7, 0, Math.PI * 2); ctx.fill();
+  if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, r + 3, 0, Math.PI * 2); ctx.stroke(); }
+  if (!boss) {
+    ctx.fillStyle = C.hpBack; ctx.fillRect(-10, -r * 1.6 - 6, 20, 3);
+    ctx.fillStyle = C.hp; ctx.fillRect(-10, -r * 1.6 - 6, 20 * Math.max(0, e.hp / e.maxHp), 3);
+  }
+  ctx.restore();
+}
+
+// Deepcold: snow drifting down across the field.
+function drawSnow(t) {
+  // Falls down the screen whichever way the board lies, across the whole screen.
+  ctx.save();
+  const k = Math.max(1, scale);
+  ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+  const sw = vw / k, sh = vh / k, n = Math.round(46 * (sw * sh) / (360 * 640));
+  ctx.fillStyle = 'rgba(245,248,252,0.8)';
+  for (let i = 0; i < n; i++) {
+    const h = hash(i, 7);
+    const x = ((h % 1000) / 1000 * sw + Math.sin(t * 0.7 + i) * 12 + t * 8) % sw;
+    const y = (((h >>> 9) % 1000) / 1000 * sh + t * (18 + (h % 13))) % sh;
+    ctx.beginPath(); ctx.arc(x, y, 0.8 + (h % 3) * 0.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// The boss's bar: a dark oak plaque with a gold edge, the boss's painted portrait in a gold ring on
+// its left, the name in the game's display face, and a bevelled life bar with quarter marks and a pale
+// trail that shows the last blows. Drawn in screen pixels in the top band, so it never covers the board.
+let bossTrail = { type: null, k: 1 };
+function drawBossBar() {
+  const b = S.boss;
+  if (!b) { bossTrail.type = null; return; }
+  const k = Math.max(0, b.hp / b.maxHp);
+  if (bossTrail.type !== b.type) bossTrail = { type: b.type, k };
+  bossTrail.k = Math.max(k, bossTrail.k - 0.004); // the trail eases down after a hit
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const br = boardRect();
+  // On a wide screen it sits above the board; on a phone, full width just above the bottom bar.
+  const h = wide ? 48 : 42;
+  const sheetTop = sheet && sheet.getBoundingClientRect ? sheet.getBoundingClientRect().top : vh - 60;
+  const x = wide ? br.left + 10 : 10;
+  const band = (typeof getComputedStyle === 'function' && document.body && parseFloat(getComputedStyle(document.body).getPropertyValue('--bottom-band'))) || 130;
+  const y = wide ? Math.max(16, br.top - h - 8) : Math.max(ctlRow.top + ctlRow.height + 8, Math.min(sheetTop || vh - 60, vh - band) - h - 10);
+  const bw = wide ? Math.min(br.width - 20, 460) : vw - 20 - 66; // keep clear of the spell column
+  const r = h / 2 + 12, cx = x + r - 2, cy = y + h / 2; // the portrait medallion overhangs the plaque
+  const px = cx + r + 8; // where the text and bar begin
+  const rr = (X, Y, W, H, R) => { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(X, Y, W, H, R); else ctx.rect(X, Y, W, H); };
+  // plaque
+  const g = ctx.createLinearGradient ? ctx.createLinearGradient(0, y, 0, y + h) : null;
+  if (g) { g.addColorStop(0, 'rgba(58,40,26,0.94)'); g.addColorStop(1, 'rgba(30,20,13,0.94)'); }
+  ctx.fillStyle = g || 'rgba(40,28,18,0.92)';
+  rr(cx, y, bw - (cx - x), h, 9); ctx.fill();
+  ctx.strokeStyle = 'rgba(214,170,84,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1; rr(cx + 2.5, y + 2.5, bw - (cx - x) - 5, h - 5, 7); ctx.stroke();
+  // kicker and name
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#d9b46a'; ctx.font = '800 9px Nunito, sans-serif';
+  ctx.fillText((S.night ? 'THE LONG NIGHT · ' : '') + 'BOSS', px, y + 12);
+  ctx.fillStyle = '#f6ead0'; ctx.font = (wide ? '17px' : '15px') + ' Lilita, Nunito, sans-serif';
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1;
+  ctx.fillText(ENEMIES[b.type].name, px, y + (wide ? 28 : 26));
+  ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  // life bar
+  const bx = px, by = y + h - 13, bwid = x + bw - 10 - px, bh = 8;
+  ctx.fillStyle = '#1a100a'; rr(bx - 1, by - 1, bwid + 2, bh + 2, 4); ctx.fill();
+  ctx.fillStyle = 'rgba(244,226,190,0.55)'; rr(bx, by, bwid * bossTrail.k, bh, 3); ctx.fill();
+  const lg = ctx.createLinearGradient ? ctx.createLinearGradient(0, by, 0, by + bh) : null;
+  if (lg) { lg.addColorStop(0, '#e98a5a'); lg.addColorStop(0.5, '#c4472e'); lg.addColorStop(1, '#8a2a1a'); }
+  ctx.fillStyle = lg || '#c4472e'; rr(bx, by, bwid * k, bh, 3); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(bx + 2, by + 1, Math.max(0, bwid * k - 4), 2); // a little shine
+  ctx.fillStyle = 'rgba(26,16,10,0.75)'; for (const q of [0.25, 0.5, 0.75]) ctx.fillRect(bx + bwid * q - 0.5, by, 1, bh);
+  ctx.fillStyle = '#f0d9a6'; ctx.font = '800 9px Nunito, sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText(Math.ceil(k * 100) + '%', x + bw - 10, y + 12);
+  // portrait medallion
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = '#2a1b12'; ctx.fill();
+  const pic = 'pt-' + b.type;
+  if (ready(pic)) {
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r - 2.5, 0, Math.PI * 2); ctx.clip();
+    const img = ART[pic], s2 = (r - 2.5) * 2.3; // a little zoomed, on the face
+    ctx.drawImage(img, cx - s2 / 2, cy - s2 * 0.42, s2, s2);
+    if (b.hit > 0) { ctx.fillStyle = `rgba(255,235,200,${Math.min(0.5, b.hit * 3)})`; ctx.fillRect(cx - r, cy - r, r * 2, r * 2); }
+    ctx.restore();
+  }
+  const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 300);
+  if (ready('ui-ring-gold')) { // Eric's painted gold ring (sheet 9), breathing a little
+    const d = r * 2 * 1.3;
+    ctx.globalAlpha = 0.85 + 0.15 * pulse; ctx.drawImage(ART['ui-ring-gold'], cx - d / 2, cy - d / 2, d, d); ctx.globalAlpha = 1;
+  } else {
+    ctx.strokeStyle = `rgba(222,178,86,${pulse})`; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, r + 0.8, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.restore();
+}
+
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#1d1a16';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  shakeNow = S.shake > 0 ? (Math.random() - 0.5) * 8 * S.shake : 0;
+  drawBackground();
+  ctx.drawImage(bg, Math.round(shakeNow * dpr), 0);
+  setWorld();
+  if (S.phase === 'road') drawGrid();
+  upright(...cellCenter(...GATE), drawGate);
+  drawRoadChoices(S.time);
+  upright(...cellCenter(...HEARTH), () => drawHearth(S.time));
+
+  // Marked build spots: dashed rings on the empty ones. When a tower can be bought, each empty plot
+  // breathes a soft gold ring and a small rising spark, so the places to build read at a glance.
+  const canAfford = Object.keys(TOWERS).some((k) => S.unlocked[k] && S.crowns >= towerCost(S, k));
+  if (!S.openGround && S.phase !== 'road') {
+    for (const k of S.spots) {
+      const [c, r] = k.split(',').map(Number);
+      if (towerAt(S, c, r)) continue;
+      const [x, y] = cellCenter(c, r);
+      if (!upright(x, y, () => sprite('hs-plot1', x, y + 15, 38))) {
+        ctx.setLineDash([4, 5]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = C.ring;
+        ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (canAfford) upright(x, y, () => drawPlotHint(x, y, c, r));
+    }
+  }
+
+  const sel = selected;
+  if (sel && sel.cell) {
+    const [c, r] = sel.cell;
+    ctx.setLineDash([4, 5]);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = C.ringSel;
+    ctx.beginPath(); ctx.arc(...cellCenter(c, r), 18, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  const showRange = (x, y, r) => {
+    ctx.fillStyle = 'rgba(233,223,200,0.08)';
+    ctx.strokeStyle = 'rgba(233,223,200,0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  };
+  if (sel && sel.tower) showRange(sel.tower.x, sel.tower.y, stats(sel.tower, S).range);
+  if (sel && sel.cell && sel.pick) showRange(...cellCenter(...sel.cell), stats({ kind: sel.pick, level: 1 }, S).range);
+
+  // Lamplighters' light lies warm on the road around their posts.
+  for (const t of S.towers) if (t.kind === 'lamp') {
+    const r = stats(t, S).range;
+    const g = ctx.createRadialGradient(t.x, t.y, 4, t.x, t.y, r);
+    g.addColorStop(0, 'rgba(255,214,140,0.22)'); g.addColorStop(1, 'rgba(255,214,140,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (const t of S.towers) upright(t.x, t.y, () => drawTower(t));
+  drawMen();
+  drawWard();
+  drawHero();
+  drawCameo();
+  drawCoachArrow();
+  // Over each tower that can be upgraded: a gold arrow when you can afford it, a faint one when you can't yet.
+  if (S.phase === 'prep' || S.phase === 'wave' || S.phase === 'market') {
+    const bob = Math.sin(performance.now() / 300) * 1.5;
+    for (const t of S.towers) {
+      const up = nextUpgrade(S, t);
+      if (!up) continue;
+      upright(t.x, t.y, () => drawUpMark(t.x + 14, t.y - 22 + (S.crowns >= up.cost ? bob : 0), S.crowns >= up.cost));
+    }
+  }
+  // A small glint over towers a keepers' cairn is speeding up.
+  for (const t of S.towers) if (t.boosted && S.phase === 'wave') {
+    ctx.fillStyle = `rgba(240,180,60,${0.5 + 0.3 * Math.sin(S.time * 6 + t.c)})`;
+    upright(t.x, t.y, () => { ctx.beginPath(); ctx.arc(t.x + 13, t.y - 18, 2.5, 0, Math.PI * 2); ctx.fill(); });
+  }
+  // Walkers first, then fliers, then the boss on top, so the big ones never hide in the crowd.
+  const layer = (e) => (ENEMIES[e.type].boss ? 2 : e.air > 0 ? 1 : 0);
+  for (const e of [...S.enemies].sort((a, b) => layer(a) - layer(b))) upright(e.x, e.y, () => drawEnemy(e, S.time));
+  // Burning enemies: a few flickering flames.
+  for (const e of S.enemies) if (e.burn && !e.dead) upright(e.x, e.y, () => {
+    for (let i = 0; i < 3; i++) {
+      const fl = Math.sin(S.time * 20 + i * 2 + e.bob) * 1.5;
+      ctx.fillStyle = i === 1 ? 'rgba(255,214,90,0.9)' : 'rgba(232,110,40,0.85)';
+      ctx.beginPath(); ctx.ellipse(e.x - 5 + i * 5, e.y - 6 + fl - (i === 1 ? 3 : 0), 2.5, 5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  });
+  if (S.season === 3) drawSnow(S.time);
+
+  ctx.lineCap = 'round';
+  for (const s of S.shots) {
+    const dx = s.x - s.px, dy = s.y - s.py;
+    if (s.ember) {
+      ctx.fillStyle = 'rgba(232,110,40,0.5)'; ctx.beginPath(); ctx.arc(s.x - dx * 2, s.y - dy * 2, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffcf5a'; ctx.beginPath(); ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2); ctx.fill();
+      continue;
+    }
+    ctx.strokeStyle = s.bolt ? C.pine : C.bone;
+    ctx.lineWidth = s.bolt ? 4 : 2;
+    ctx.beginPath(); ctx.moveTo(s.x - dx * (s.bolt ? 4 : 2.5), s.y - dy * (s.bolt ? 4 : 2.5)); ctx.lineTo(s.x, s.y); ctx.stroke();
+  }
+
+  for (const f of S.fx) {
+    const k = f.t / 0.6;
+    if (f.type === 'ring') {
+      ctx.strokeStyle = f.fire ? `rgba(232,140,60,${1 - k})` : f.mend ? `rgba(150,210,140,${0.8 * (1 - k)})` : f.gold ? `rgba(244,200,96,${1 - k})` : `rgba(127,178,230,${1 - k})`; ctx.lineWidth = 3 * (1 - k) + 1;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.3 + 0.7 * k), 0, Math.PI * 2); ctx.stroke();
+    } else if (f.type === 'puff') {
+      drawDeath(f, k);
+    } else if (f.type === 'ember') {
+      ctx.fillStyle = `rgba(224,138,58,${1 - k})`;
+      ctx.beginPath(); ctx.arc(f.x, f.y, 10 + 30 * k, 0, Math.PI * 2); ctx.fill();
+    } else if (f.type === 'emberfall') drawEmberfall(f);
+    else if (f.type === 'volley') {
+      ctx.strokeStyle = `rgba(230,220,180,${0.9 * (1 - k)})`; ctx.lineWidth = 1.3;
+      for (let i = 0; i < 14; i++) {
+        const a = i * 2.4, r = f.r * (0.15 + 0.85 * ((i * 37) % 100) / 100);
+        const px = f.x + Math.cos(a) * r, py = f.y + Math.sin(a) * r * 0.7, fall = (1 - k) * 18;
+        ctx.beginPath(); ctx.moveTo(px - 3, py - fall - 8); ctx.lineTo(px, py - fall); ctx.stroke();
+      }
+      ctx.strokeStyle = `rgba(160,200,120,${0.6 * (1 - k)})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.4 + 0.6 * k), 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  // The watch, holding the road where they were called.
+  for (const g of S.guards || []) {
+    const left = Math.max(0, (g.until - S.time) / SPELLS.watch.hold);
+    ctx.strokeStyle = 'rgba(240,200,110,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(g.x, g.y, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
+    upright(g.x, g.y, () => {
+      if (!sprite('ic-r-watchman', g.x - 7, g.y + 12, 26)) { ctx.fillStyle = C.bone; ctx.beginPath(); ctx.arc(g.x - 7, g.y, 6, 0, Math.PI * 2); ctx.fill(); }
+      if (!sprite('ic-r-watchman', g.x + 7, g.y + 13, 26, true)) { ctx.fillStyle = C.bone; ctx.beginPath(); ctx.arc(g.x + 7, g.y, 6, 0, Math.PI * 2); ctx.fill(); }
+    });
+  }
+
+  ctx.textAlign = 'center';
+  for (const tx of S.texts) {
+    if (tx.bark) { drawBark(tx); continue; }
+    const k = tx.t / 0.9;
+    ctx.font = tx.big ? 'bold 20px Georgia, serif' : 'bold 12px Georgia, serif';
+    ctx.fillStyle = tx.stolen ? `rgba(224,110,90,${1 - k})` : tx.coin || tx.big ? `rgba(240,200,110,${1 - k})` : `rgba(127,178,230,${1 - k})`;
+    upright(tx.x, tx.y, () => ctx.fillText(tx.text, tx.x, tx.y - 18 * k));
+  }
+  // A soft shade at the screen's edges, so the bars read well over the field.
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const vg = ctx.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * 0.45, vw / 2, vh / 2, Math.hypot(vw, vh) * 0.62);
+  vg.addColorStop(0, 'rgba(18,13,8,0)'); vg.addColorStop(1, 'rgba(18,13,8,0.45)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, vw, vh);
+  drawPlaque(); // over the field, so foes on the road never cover it (Eric, 19 Dec)
+  drawBossBar();
+  if (pauseCard && (paused && !!overlay.hidden) === pauseCard.hidden) renderPauseCard(); // shown or hidden as dialogs come and go
+  if (paused) {
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = 'rgba(18,15,12,0.45)';
+    ctx.fillRect(0, 0, vw, vh);
+  }
+}
+
+// ---------- feel: coins to the counter, counters that bump, the boss coming ----------
+// Each foe turned back throws its coins from where it fell up to the crowns counter.
+let coinsInAir = 0;
+function flyCoins() {
+  if (!document.body || !document.body.append || !hud.crowns.getBoundingClientRect) return;
+  const to = hud.crowns.getBoundingClientRect();
+  for (const tx of S.texts) {
+    if (!tx.coin || tx.flown || tx.big) continue;
+    tx.flown = true;
+    if (coinsInAir > 10 || speed > 3) { bump(hud.crowns, 'gain'); continue; } // too many at once: just bump the counter
+    const [sx, sy] = toScreen(tx.x, tx.y + 20);
+    const c = el('img', { class: 'flycoin', src: 'art/ic-crown.webp', alt: '', style: `left:${sx - 10}px;top:${sy - 10}px` });
+    document.body.append(c);
+    coinsInAir++;
+    const dx = to.left + 6 - sx, dy = to.top + to.height / 2 - sy;
+    setTimeout(() => { c.style.transform = `translate(${dx}px, ${dy}px) scale(.7)`; c.style.opacity = '0.9'; }, 20);
+    setTimeout(() => { c.remove(); coinsInAir--; bump(hud.crowns, 'gain'); }, 620);
+  }
+}
+function bump(n, kind) {
+  if (!n || !n.classList || !n.classList.remove) return;
+  n.classList.remove('bump-gain', 'bump-hurt');
+  void n.offsetWidth; // restart the animation
+  n.classList.add('bump-' + kind);
+}
+// A boss on the road: a banner across the field with its portrait, and the field shakes.
+const BOSS_LINE = { breck: 'rides down the road for his cut', greatauger: 'comes out of the hills', dreid: 'walks with the stone behind', vile: 'comes at the end of the year' };
+function bossBanner(type) {
+  if (!document.body || !document.body.append) return;
+  const old = document.getElementById('bossbanner'); if (old) old.remove();
+  const b = el('div', { id: 'bossbanner', role: 'status' }, [
+    el('img', { src: `art/pt-${type}.webp`, alt: '' }),
+    el('div', { class: 'bbtext' }, [el('p', { class: 'kicker', text: 'Boss' }), el('p', { class: 'bbname', text: ENEMIES[type].name }), el('p', { class: 'bbline', text: BOSS_LINE[type] || 'is coming' })]),
+  ]);
+  document.body.append(b);
+  S.shake = Math.max(S.shake || 0, 1.2);
+  setTimeout(() => b.classList && b.classList.add('out'), 2600);
+  setTimeout(() => b.remove(), 3200);
+}
+
+function renderHud() {
+  hud.crowns.textContent = S.crowns;
+  hud.embers.textContent = S.embers;
+  hud.wave.textContent = S.phase === 'road' ? `${tilesLeft(S)} tiles left` : `${seasonOf(S).name}, wave ${Math.min(S.wave + 1, waves())} of ${waves()}`;
+}
+
+
+// ---------- spells ----------
+// Two buttons in the top bar. A tap readies one; the next tap on the road casts it.
+const spellBtns = {};
+for (const k of Object.keys(SPELLS)) {
+  const b = document.getElementById('spell-' + k);
+  if (!b) continue;
+  spellBtns[k] = b;
+  b.addEventListener('click', () => {
+    if (S.phase !== 'wave') { aiming = null; showSpellNote(k); return; }
+    if (!spellReady(S, k)) return;
+    aiming = aiming === k ? null : k;
+    selected = null;
+    renderSpells(); renderSheet();
+  });
+}
+// Erwin: a tap on his button (or on him) readies a move, the next tap on the road sends him there.
+const heroBtn = document.getElementById('herobtn');
+const heroSkillBtn = document.getElementById('heroskill');
+// Erwin's button shows his portrait from Solitary Warden (art/pt-erwin.webp, set in style.css).
+if (heroBtn) heroBtn.addEventListener('click', () => {
+  if (!S.hero) return;
+  if (!heroUp(S)) { S.texts.push({ x: W / 2, y: H / 2, text: `${heroFirst()} is back in ${Math.ceil(S.hero.down)}s`, t: 0, big: true }); return; }
+  aiming = aiming === 'hero' ? null : 'hero';
+  selected = null;
+  renderSpells(); renderSheet();
+});
+if (heroSkillBtn) heroSkillBtn.addEventListener('click', () => {
+  if (!S.hero) return;
+  if (S.phase !== 'wave') { S.texts.push({ x: W / 2, y: H / 2, text: `${HEROES[S.hero.kind].skill.name}: in a wave`, t: 0, big: true }); return; }
+  if (heroSkill(S)) { renderSpells(); }
+});
+let spellNoteAt = 0;
+function showSpellNote(k) {
+  const sp = SPELLS[k];
+  S.texts.push({ x: W / 2, y: H / 2, text: `${sp.name}: in a wave`, t: 0, big: true });
+  spellNoteAt = performance.now();
+}
+let spellKey = '';
+function renderSpells() {
+  const on = S.phase === 'wave' || S.phase === 'prep' || S.phase === 'market';
+  const parts = [];
+  for (const [k, b] of Object.entries(spellBtns)) {
+    const left = spellLeft(S, k), ready = S.phase === 'wave' && left <= 0;
+    const frac = left > 0 ? Math.min(1, left / (SPELLS[k].cool * (1 - ((S.tal || {}).spells || 0)))) : 0;
+    parts.push(k, ready, aiming === k, Math.round(frac * 40), on);
+    b.hidden = !on || !!S.noSpells;
+    b.classList.toggle('ready', ready);
+    b.classList.toggle('aim', aiming === k);
+    b.style.setProperty('--cd', String(frac));
+    b.setAttribute('aria-label', `${SPELLS[k].name}: ${SPELLS[k].blurb}${left > 0 ? `. Ready in ${Math.ceil(left)} seconds` : ''}`);
+  }
+  if (heroBtn) {
+    const h = S.hero, show = !!h && on;
+    heroBtn.hidden = !show; heroSkillBtn.hidden = !show;
+    if (h) {
+      const hs = heroStats(h, S), down = h.hp <= 0;
+      heroBtn.classList.toggle('aim', aiming === 'hero');
+      heroBtn.classList.toggle('down', down);
+      heroBtn.style.setProperty('--cd', String(down ? h.down / hs.respawn : 0));
+      heroBtn.style.setProperty('--hp', String(Math.max(0, h.hp / hs.maxhp)));
+      const face = heroBtn.querySelector && heroBtn.querySelector('.hface');
+      if (face && face.style && face.dataset && face.dataset.kind !== h.kind) { face.dataset.kind = h.kind; face.style.backgroundImage = `url(art/pt-${h.kind}.webp)`; }
+      const sk = heroSkillBtn.querySelector && heroSkillBtn.querySelector('img');
+      if (sk && sk.getAttribute && sk.getAttribute('src') !== `art/${hs.skill.icon || 'ic-ember'}.webp`) sk.setAttribute('src', `art/${hs.skill.icon || 'ic-ember'}.webp`);
+      const lv = heroBtn.querySelector && heroBtn.querySelector('.hlv'); if (lv && lv.textContent !== String(hs.lv)) lv.textContent = String(hs.lv);
+      heroBtn.setAttribute('aria-label', `${hs.name}, level ${hs.lv}: ${down ? `back in ${Math.ceil(h.down)} seconds` : 'tap, then tap the road to move there'}`);
+      const left = heroSkillLeft(S), ready = heroSkillReady(S);
+      heroSkillBtn.classList.toggle('ready', ready);
+      heroSkillBtn.style.setProperty('--cd', String(left > 0 ? left / hs.cool : 0));
+      heroSkillBtn.setAttribute('aria-label', `${hs.skill.name}: ${hs.skill.blurb}${left > 0 ? `. Ready in ${Math.ceil(left)} seconds` : ''}`);
+    }
+  }
+  const k = parts.join('|');
+  if (k !== spellKey) spellKey = k;
+  if (aiming === 'hero') { if (!heroUp(S)) { aiming = null; renderSheet(); } }
+  else if (aiming && (S.phase !== 'wave' || !spellReady(S, aiming))) { aiming = null; renderSheet(); }
+}
+// Embers falling on a spot: a hot ring and sparks coming down.
+function drawEmberfall(f) {
+  const k = f.t / 0.9;
+  ctx.fillStyle = `rgba(232,110,40,${0.28 * (1 - k)})`;
+  ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(255,190,90,${1 - k})`; ctx.lineWidth = 3 * (1 - k) + 1;
+  ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.4 + 0.6 * k), 0, Math.PI * 2); ctx.stroke();
+  for (let i = 0; i < 14; i++) {
+    const a = i * 2.39, d = (i % 5) / 5 * f.r * 0.9, fall = Math.min(1, k * 2.2 + (i % 3) * 0.1);
+    const x = f.x + Math.cos(a) * d, y = f.y + Math.sin(a) * d - 60 * (1 - fall);
+    ctx.fillStyle = i % 2 ? `rgba(255,214,90,${1 - k})` : `rgba(232,110,40,${1 - k})`;
+    ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// ---------- the wave plaque at the gate ----------
+// What comes next, as small pictures beside the gate. Tapping it sends the wave, or calls the
+// next one early while the last stragglers walk (paid by the time it saves).
+function plaqueWave() {
+  if (!overlay.hidden || paused && S.phase === 'wave') return null;
+  if (S.phase === 'prep' && !selected) return { i: S.wave, label: 'Tap to send' };
+  if (canCallEarly(S)) return { i: S.wave + 1, label: `Call early +${seasonOf(S).waveBonus + earlyBonus(S)}` };
+  return null;
+}
+function plaque() {
+  const pw = plaqueWave();
+  if (!pw) return null;
+  const w0 = seasonOf(S).waves[pw.i];
+  if (!w0) return null;
+  const groups = [];
+  for (const [type, n] of w0.groups) { const g = groups.find((x) => x.type === type); if (g) g.n += n; else groups.push({ type, n }); }
+  // At most three kinds of foe on the plaque, the boss and the biggest groups first; the rest as "+N".
+  groups.sort((a, b) => (ENEMIES[b.type].boss ? 1e6 : b.n) - (ENEMIES[a.type].boss ? 1e6 : a.n));
+  const more = groups.length > 3 ? groups.splice(3).reduce((m, g) => m + g.n, 0) : 0;
+  // A strip along the gate's own row, which holds no places to build. Upright the row runs across
+  // the screen; when the board is turned it runs up or down, so the strip stands on end.
+  const [gx, gy] = toScreen(...cellCenter(...GATE));
+  const [nx, ny] = toScreen(...cellCenter(GATE[0] - 1, GATE[1]));
+  const vert = Math.abs(ny - gy) > Math.abs(nx - gx);
+  let x, y, w, h;
+  const slots = groups.length + (more ? 1 : 0);
+  if (!vert) {
+    w = 84 + slots * 60; h = 42;
+    x = nx < gx ? gx - 22 * scale - w : gx + 22 * scale; y = gy - h / 2;
+  } else {
+    w = 54; h = 38 + slots * 50;
+    x = gx - w / 2; y = ny < gy ? gy - 22 * scale - h : gy + 22 * scale;
+  }
+  x = Math.max(6, Math.min(vw - w - 6, x)); y = Math.max(6, Math.min(vh - h - 6, y));
+  return { x, y, w, h, vert, groups, more, label: pw.label, boss: !!w0.boss };
+}
+function plaqueTap() {
+  if (S.phase === 'prep') { logWaveStart(); startWave(S); close(); return; }
+  if (canCallEarly(S)) { logWaveEnd('called the next wave early'); if (callEarly(S)) { logWaveStart(); renderSheet(); } }
+}
+function drawPlaque() {
+  const p = plaque();
+  if (!p) return;
+  ctx.save();
+  try { paintPlaque(p); } finally { ctx.restore(); }
+}
+function paintPlaque(p) {
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = 'rgba(30,21,14,0.88)';
+  ctx.strokeStyle = p.boss ? `rgba(192,86,63,${0.6 + 0.4 * pulse})` : `rgba(224,176,74,${0.5 + 0.4 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(p.x, p.y, p.w, p.h, 10) : ctx.rect(p.x, p.y, p.w, p.h); ctx.fill(); ctx.stroke();
+  const early = p.label.startsWith('Call');
+  if (!p.vert) {
+    const [l1, l2] = early ? ['Call early', p.label.slice(11)] : ['Tap to', 'send'];
+    ctx.fillStyle = '#e0b04a'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(l1, p.x + 10, p.y + 16);
+    ctx.fillStyle = '#f4ead6'; ctx.font = '15px Lilita, Nunito, sans-serif';
+    ctx.fillText(l2, p.x + 10, p.y + 32);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#e0b04a'; ctx.font = 'bold 10px Nunito, sans-serif';
+    ctx.fillText(early ? 'Early' : 'Send', p.x + p.w / 2, p.y + 14);
+    ctx.fillStyle = '#f4ead6'; ctx.font = '13px Lilita, Nunito, sans-serif';
+    ctx.fillText(early ? p.label.slice(11) : '\u25B6', p.x + p.w / 2, p.y + 28);
+  }
+  const slot = (i) => ({ cx: p.vert ? p.x + p.w / 2 : p.x + 84 + 15 + i * 60, cy: p.vert ? p.y + 38 + 16 + i * 50 : p.y + p.h / 2 });
+  if (p.more) {
+    const { cx, cy } = slot(p.groups.length);
+    ctx.fillStyle = 'rgba(239,228,204,0.75)'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('+' + p.more, cx, cy + 4);
+  }
+  p.groups.forEach((g, i) => {
+    const { cx, cy } = slot(i);
+    const boss = ENEMIES[g.type].boss;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+    ctx.fillStyle = boss ? 'rgba(150,50,36,0.7)' : 'rgba(239,228,204,0.16)'; ctx.fill(); ctx.clip();
+    const k = boss ? 0.55 : 0.8;
+    ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * cx, dpr * (cy + (boss ? 6 : 4)));
+    drawEnemy({ type: g.type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0 }, 0);
+    ctx.restore();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#f4ead6'; ctx.font = 'bold 12px Nunito, sans-serif';
+    const t = boss ? '!' : '\u00D7' + g.n;
+    if (p.vert) { ctx.textAlign = 'center'; ctx.font = 'bold 11px Nunito, sans-serif'; ctx.fillText(t, cx, cy + 27); }
+    else { ctx.textAlign = 'left'; ctx.fillText(t, cx + 17, cy + 4); }
+  });
+}
+
+// ---------- foes: the first sight of each, and the Reeve's ledger ----------
+// The lines are drafts.
+const FOES = {
+  processed: { line: 'People once, taken and sent walking. Slow and many, and they do not stop.', tip: 'Any tower turns them back.' },
+  deserter: { line: "Men who ran from Wellon with Breck and kept their knives. Quick on their feet.", tip: 'Each one that reaches the hearth steals 15 crowns.' },
+  auger: { line: 'Brown birds the size of a man. They walk, then take wing over a stretch of road.', tip: "Signal bursts miss them in the air, unless you buy fowlers' nets." },
+  golem: { line: 'Rough stone, woken and sent down the road. Slow, heavy and hard to hurt.', tip: "Light arrows chip at them. Bolts, fire and masons' hammers break stone." },
+  breck: { line: 'Lord Breck, come for his cut of the crossing. He can be sent home, not ended.', tip: 'Puts out 5 embers and takes 60 crowns if he reaches the hearth.' },
+  greatauger: { line: 'A great brown Auger out of the hills, calling its flight as it comes.', tip: 'Calls two more Augers every 7 seconds, and flies now and then.' },
+  dreid: { line: 'Dreid, walking with the stone behind.', tip: 'Calls up a golem every 9 seconds. Armoured.' },
+  vile: { line: 'Vile, in dark armour, at the end of the year.', tip: 'Calls the Processed as it comes. The hardest to turn.' },
+  hound: { line: 'Dogs from the grey country, thin as rope. They come in a rush, a dozen at a time.', tip: 'Fast and frail: signal bursts and ember rain catch the whole pack.' },
+  mender: { line: 'Hooded, quiet, walking among the others. Where it passes, wounds close.', tip: 'Every second or two it mends the foes near it. Frail itself: catch it early, before the crowd around it.' },
+  ironclad: { line: "Plate of hydrium, like Vile's own, on someone who was a farmer once.", tip: 'Armour 4: light arrows barely scratch it. Bolts pierce it and fire burns through.' },
+};
+HAM.seen = HAM.seen || {};
+const brokenArt = {};
+const PAINTED = { processed: 'pt-processed', deserter: 'pt-deserter', auger: 'pt-auger', golem: 'pt-golem',
+  breck: 'pt-breck', greatauger: 'pt-greatauger', dreid: 'pt-dreid', vile: 'pt-vile' };
+function portrait(type, size = 64) {
+  if (PAINTED[type] && !brokenArt[type]) {
+    const img = el('img', { class: 'foepic painted', src: `art/${PAINTED[type]}.webp`, alt: '', style: `width:${size}px;height:${size}px` });
+    // If the painting doesn't load, swap in the drawn foe rather than show a broken picture.
+    if (img.addEventListener) img.addEventListener('error', () => { brokenArt[type] = true; if (img.replaceWith) img.replaceWith(portrait(type, size)); });
+    return img;
+  }
+  const c = document.createElement('canvas');
+  const d = typeof window !== 'undefined' && window.devicePixelRatio ? Math.min(3, window.devicePixelRatio) : 2;
+  c.width = size * d; c.height = size * d;
+  c.setAttribute('class', 'foepic');
+  c.setAttribute('style', `width:${size}px;height:${size}px`);
+  const g = c.getContext('2d');
+  if (!g) return c;
+  const was = ctx;
+  ctx = g;
+  try {
+    const boss = ENEMIES[type].boss;
+    const k = (size / 40) * (boss ? 0.8 : 1.15) * d;
+    g.setTransform(k, 0, 0, k, (size / 2) * d, size * 0.6 * d);
+    drawEnemy({ type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0 }, 0);
+  } catch { /* a picture is nice, not needed */ } finally { ctx = was; }
+  return c;
+}
+const foeFacts = (type) => {
+  const d = ENEMIES[type];
+  const f = [`Life ${d.hp}`, `Speed ${d.speed}`, `Harm ${d.harm} ${d.harm === 1 ? 'ember' : 'embers'}`];
+  if (d.armor) f.push(`Armour ${d.armor}`);
+  return f.join(' · ');
+};
+const foeName = (type) => (ENEMIES[type].boss ? ENEMIES[type].name : ENEMIES[type].plural.replace(/^./, (x) => x.toUpperCase()));
+const foeEl = document.getElementById('foe');
+let foeTimer = 0;
+function checkFoes() {
+  for (const e of S.enemies) {
+    if (HAM.seen[e.type]) continue;
+    HAM.seen[e.type] = true;
+    store.set(HAMLET_KEY, HAM);
+    if (ENEMIES[e.type].boss || !foeEl) continue; // bosses have their own card
+    foeEl.replaceChildren(el('button', { class: 'foetoast', on: () => openFoe(e.type) }, [
+      portrait(e.type, 44),
+      el('span', { class: 'otext' }, [el('span', { class: 'kick', text: 'New foe' }), el('span', { class: 'oname', text: foeName(e.type) }), el('span', { class: 'oblurb', text: 'Tap to read' })]),
+    ]));
+    foeEl.hidden = false;
+    foeTimer = performance.now();
+  }
+  if (foeEl && !foeEl.hidden && performance.now() - foeTimer > 9000) foeEl.hidden = true;
+}
+function foeEntry(type) {
+  const met = !!HAM.seen[type];
+  return el('div', { class: 'foe' + (met ? '' : ' unmet') }, [
+    met ? portrait(type, 56) : el('span', { class: 'foepic q', text: '?' }),
+    el('span', { class: 'otext' }, met ? [
+      el('span', { class: 'oname', text: foeName(type) }),
+      el('span', { class: 'oblurb', text: FOES[type].line }),
+      el('span', { class: 'ofact', text: foeFacts(type) }),
+      el('span', { class: 'oblurb tipline', text: FOES[type].tip }),
+    ] : [el('span', { class: 'oname', text: 'Not met yet' }), el('span', { class: 'oblurb', text: 'Turn it back once and it goes in the ledger.' })]),
+  ]);
+}
+let pausedBeforeFoe = false;
+function openFoe(type) {
+  if (foeEl) foeEl.hidden = true;
+  pausedBeforeFoe = paused;
+  setPaused(true);
+  overlay.replaceChildren(el('div', { class: 'panel' }, [
+    el('p', { class: 'kicker', text: "The Reeve's ledger" }),
+    el('h1', { text: foeName(type) }),
+    foeEntry(type),
+    el('button', { class: 'primary', text: 'Back to the road', on: () => { overlay.hidden = true; setPaused(pausedBeforeFoe); } }),
+  ]));
+  overlay.hidden = false;
+}
+function showLedger(back) {
+  const kinds = Object.keys(FOES);
+  overlay.replaceChildren(dialog({ kicker: 'What walks the road', title: "The Reeve's ledger", close: back, body: [
+    el('p', { class: 'stats', text: `Met ${kinds.filter((k) => HAM.seen[k]).length} of ${kinds.length}` }),
+    el('div', { class: 'ledger' }, kinds.map(foeEntry)),
+  ], foot: [el('button', { class: 'primary', text: 'Back to the hamlet', on: back })] }));
+  overlay.hidden = false;
+}
+const ledgerCount = () => `${Object.keys(FOES).filter((k) => HAM.seen[k]).length} of ${Object.keys(FOES).length}`;
+
+// ---------- loop ----------
+
+let last = performance.now();
+let abilityShown = null;
+let lastCrowns = -1;
+let lastEarly = false;
+function frame(now) {
+  if (crashed) return;
+  try { step(now); } catch (err) { showCrash(err); return; }
+  requestAnimationFrame(frame);
+}
+function step(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if ((overlay.hidden || S.phase === 'wave') && !paused) {
+    // Heroes you didn't choose may turn up as cameos: the ones that have joined you, and only with a hero of your own.
+    if (S.cameos === undefined) S.cameos = S.hero ? HERO_ORDER.filter((k) => k !== S.hero.kind && heroOpen(k)) : [];
+    for (let i = 0; i < speed; i++) update(S, dt); // small steps, so fast play stays accurate
+  }
+  if (laterBarks.length && !S.events.length) barkFrom([]); // a line waiting its beat
+  // Halfway through each season of the year, a short scene on the road (v0.40's story thread).
+  if (S.mode === 'season' && !S.stage && !S.night && S.replay === undefined && S.phase === 'prep' && S.wave === 3 && overlay.hidden && !paused) {
+    const id = 'mid' + S.season;
+    if (SCENES[id] && !midTried[id]) { midTried[id] = true; selected = null; scene(id, () => { overlay.hidden = true; renderSheet(); }); }
+  }
+  if (S.events.length) {
+    const has = (type) => S.events.some((e) => e.type === type);
+    const ended = has('won') || has('lost');
+    const roadDone = has('roaddone'), market = has('market'), bossCard = has('bosscard'), seasonEnd = has('seasonend');
+    sound.fromEvents(S.events);
+    barkFrom(S.events);
+    if (has('leak')) bump(hud.embers, 'hurt');
+    if (has('bossenter') && S.boss) bossBanner(S.boss.type);
+    // A short buzz when the hearth is hit, a longer one for a boss. Turned off in Settings.
+    if (buzzOn && typeof navigator !== 'undefined' && navigator.vibrate) {
+      const leak = S.events.find((e) => e.type === 'leak');
+      if (leak) { try { navigator.vibrate(leak.boss ? [80, 60, 160] : 40); } catch { /* not allowed */ } }
+    }
+    S.events.length = 0;
+    persist();
+    if (roadDone) { painting = false; renderSheet(); }
+    if (ended) logWaveEnd(has('won') ? 'held, run won' : 'hearth went out');
+    else if (market || seasonEnd) logWaveEnd(seasonEnd ? 'held, season over' : 'held');
+    if (market && !ended) showMarket();
+    if (bossCard) showBossCard();
+    if (seasonEnd) { selected = null; renderSheet(); scene('held' + S.season, showSeasonEnd); }
+    if (ended) { selected = null; renderSheet(); if (S.phase === 'won' && !S.night) scene('yearheld', showEnd); else showEnd(); }
+  }
+  flyCoins();
+  if (overlay.hidden && sound.hasMusic()) {
+    // "It's Only a Game" from the moment a wave is sent; "Still Burning Strong" at all other times.
+    const fight = S.phase === 'wave';
+    const own = 'battle-' + (S.night ? 'night' : S.stage || 's' + S.season);
+    const place = fight ? (S.boss && sound.TRACKS.boss ? 'boss' : sound.TRACKS[own] ? own : 'battle') : 'calm';
+    // The battle music starts from its top (37 s into the song) on each season's first wave, and
+    // carries on from where it left off on the waves after (Eric, 19 Dec).
+    sound.music(place, { fromStart: fight && S.wave === 0 });
+  }
+  const early = canCallEarly(S);
+  if (early !== lastEarly) { lastEarly = early; renderSheet(); }
+  if (S.crowns !== lastCrowns && selected) renderPop();
+  else if (selected && selected.tower && hasAbility(selected.tower)) {
+    const st = abilityReady(S, selected.tower) ? 'r' : S.phase + Math.ceil(abilityLeft(S, selected.tower));
+    if (st !== abilityShown) { abilityShown = st; renderPop(); }
+  }
+  placePop();
+  checkTip();
+  runCoach();
+  checkFoes();
+  renderSpells();
+  lastCrowns = S.crowns;
+  renderHud();
+  render();
+}
+requestAnimationFrame(frame);
+
+// Offline support. Only where the browser allows it, so a preview without it still runs.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  try { navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch { /* not allowed here */ }
+}
+
