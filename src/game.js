@@ -1396,7 +1396,7 @@ export function tapFind(S, x, y) {
 // ---------- boss moves (v0.49, Eric 21 Dec; names and numbers are drafts) ----------
 // Each boss does one thing now and then that the player can answer with a tap on it:
 // Breck grabs crowns and runs (tap him to make him drop them), the great Auger burrows out of
-// reach (tap the mound to dig it up), Dreid raises a stone ward (tap it three times to crack it),
+// reach (tap the mound to dig it up), Dreid calls up a stone ward (tap it three times to crack it),
 // Vile draws breath for a war cry that hastens every foe near (tap to cut it short).
 // The bots never tap, so a move left unanswered costs something but never decides a year.
 export const BOSS_MOVES = {
