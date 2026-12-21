@@ -114,7 +114,8 @@ export const TALENTS = {
 };
 // Two talents on the same row of a branch are a fork: learning one closes the other.
 export const forkOf = (id) => Object.keys(TALENTS).find((k) => k !== id && TALENTS[k].branch === TALENTS[id].branch && TALENTS[k].tier === TALENTS[id].tier) || null;
-export const pointsOf = (H) => levelOf(H).lv - Object.values(H.talents || {}).reduce((a, b) => a + b, 0);
+// Points: one for each level of renown, and (v0.50, Eric 21 Dec) one for every season held in a year.
+export const pointsOf = (H) => levelOf(H).lv + (H.heldPts || 0) - Object.values(H.talents || {}).reduce((a, b) => a + b, 0);
 // A talent can be learned when a point is free, it has ranks left, and the one above it in its branch is learned.
 export function canLearn(H, id) {
   const t = TALENTS[id];
@@ -174,6 +175,7 @@ export function cleanHamlet(H) {
   const fresh = newHamlet();
   const n = (v, lo = 0) => (Number.isFinite(v) && v >= lo ? Math.floor(v) : lo);
   const out = { ...fresh, ...H };
+  out.heldPts = Math.min(200, n(H.heldPts));
   out.chest = n(H.chest); out.runs = n(H.runs); out.years = n(H.years); out.night = n(H.night); out.turned = n(H.turned);
   out.built = {};
   for (const k of Object.keys(BUILDINGS)) out.built[k] = Math.min(n((H.built || {})[k]), BUILDINGS[k].levels.length);

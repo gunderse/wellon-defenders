@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.49.1';
+export const VERSION = '0.50.0';
 export const W = 360;
 export const H = 640;
 
@@ -588,7 +588,7 @@ export const START = { crowns: 120, embers: 10, roadCrowns: 60 };
 export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
-  // v0.49.1: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
+  // v0.50.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
   steady: { name: 'Steady', hp: 1.15, hpBy: [1.2, 1.1, 1.15, 1.02], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
   hard: { name: 'Hard', hp: 1.3, hpBy: [1.3, 1.15, 1.22, 1.3], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
@@ -843,6 +843,12 @@ Object.assign(STAGES, {
 });
 for (const [k, st] of Object.entries(STAGES)) st.sn.name = st.name;
 export const STAGE_ORDER = ['doves', 'saltmere', 'bridge', 'ruins', 'holdfast', 'greyveil', 'anchorhead'];
+// A stage taken at a fork in the year plays as that season does: its name on the cards, and the
+// season's crowns and mended embers on arrival.
+for (const id of STAGE_ORDER) {
+  const st = STAGES[id], base = SEASONS[st.look];
+  for (const [k, v] of Object.entries({ name: st.name, startBonus: base.startBonus, mend: base.mend })) if (st.sn[k] === undefined) st.sn[k] = v;
+}
 // Challenges for a season or stage that has been held once. Drafts.
 export const CHALLENGES = {
   heroic: { name: 'Heroic', blurb: 'The hearth holds one ember, and every foe is a tenth tougher.' },
@@ -862,6 +868,38 @@ function stageRoad(S) {
   finishRoad(S, false);
   S.phase = phase;
 }
+// A stage's own rules, put on a run and (for a fork in the year) taken off again later.
+function applyStageRules(S, r, year = false) {
+  const mods = { reach: 0, nets: false, embers: 0 };
+  if (r.steal) S.stealMul = r.steal;
+  if (r.cheap) S.cheap = { ...r.cheap };
+  if (r.nets && !S.buffs.nets) { S.buffs.nets = true; mods.nets = true; }
+  if (r.embers) { S.embers += r.embers; S.maxEmbers += r.embers; mods.embers = r.embers; }
+  if (r.speed) S.speedMul = r.speed;
+  if (r.reach) { S.tal = { ...S.tal, reach: (S.tal.reach || 0) + r.reach }; mods.reach = r.reach; }
+  if (r.broadside) S.broadside = { ...r.broadside, next: r.broadside.every };
+  if (r.wardstone) S.wardstone = { ...r.wardstone };
+  if (year) S.stageMods = mods;
+}
+function clearStageRules(S) {
+  const m = S.stageMods || {};
+  S.stealMul = 1; S.cheap = {}; S.speedMul = 1; S.broadside = null; S.wardstone = null;
+  if (m.nets) S.buffs.nets = false;
+  if (m.reach) S.tal = { ...S.tal, reach: Math.max(0, (S.tal.reach || 0) - m.reach) };
+  if (m.embers) { S.maxEmbers -= m.embers; S.embers = Math.min(S.embers, S.maxEmbers); }
+  S.stageMods = null;
+}
+// Forks in the year (v0.50, Eric 21 Dec): after Greenrise and after the second season the road
+// splits, and the player picks the next land: the season itself or one of the stages of that tier.
+// Deepcold, the last, is the same for everyone.
+export function roadsAhead(S) {
+  if (S.mode !== 'season' || S.replay !== undefined || S.night || S.challenge) return [];
+  const tier = S.season + 1;
+  if (tier < 1 || tier > 2) return [];
+  return ['main', ...STAGE_ORDER.filter((id) => STAGES[id].look === tier)];
+}
+export const roadName = (S, pick) => (pick === 'main' ? SEASONS[S.season + 1].name : STAGES[pick].name);
+
 export function newStage(id, opts = {}) {
   const st = STAGES[id];
   if (!st) return null;
@@ -873,14 +911,7 @@ export function newStage(id, opts = {}) {
   const r = st.rules;
   S.spots = new Set(pickSpots(S.roadSet, r.spots || BUILD_SPOTS.length + 3).map(([c, rr]) => key(c, rr)));
   S.extraLeft = r.spots ? [] : pickSpots(S.roadSet, EXTRA_SPOTS.length, S.spots);
-  if (r.steal) S.stealMul = r.steal;
-  if (r.cheap) S.cheap = { ...r.cheap };
-  if (r.nets) S.buffs.nets = true;
-  if (r.embers) { S.embers += r.embers; S.maxEmbers += r.embers; }
-  if (r.speed) S.speedMul = r.speed;
-  if (r.reach) S.tal = { ...S.tal, reach: (S.tal.reach || 0) + r.reach };
-  if (r.broadside) S.broadside = { ...r.broadside, next: r.broadside.every };
-  if (r.wardstone) S.wardstone = { ...r.wardstone };
+  applyStageRules(S, r);
   S.phase = 'prep';
   if (opts.hero) S.hero = makeHero(S, opts.hero);
   if (opts.challenge) applyChallenge(S, opts.challenge);
@@ -888,9 +919,14 @@ export function newStage(id, opts = {}) {
 }
 
 // After a season is held: on to the next, with the towers where they stand.
-export function nextSeason(S) {
+export function nextSeason(S, pick = 'main') {
   if (S.phase !== 'turned' || isLastSeason(S)) return false;
+  const ways = roadsAhead(S);
+  if (!ways.includes(pick)) pick = 'main';
+  const was = S.stage;
+  if (was && S.replay === undefined) { clearStageRules(S); delete S.stage; }
   S.season++;
+  if (pick !== 'main') { S.stage = pick; applyStageRules(S, STAGES[pick].rules, true); }
   S.recap = [];
   if (S.deedsRun) S.deedsRun.seasonLeak = 0;
   S.seasonLost = 0;
@@ -902,7 +938,7 @@ export function nextSeason(S) {
   S.wardLeft = (S.tal || {}).ward || 0;
   S.heroGuard = (S.tal || {}).heroGuard || 0;
   if ((S.tal || {}).favour) S.freeTower = true;
-  if (S.mode === 'season' && SEASON_ROADS[S.season]) { moveRoad(S); if (S.hero) { const k = S.hero.kills; S.hero = makeHero(S, S.hero.kind); S.hero.kills = k; } }
+  if (S.mode === 'season' && (SEASON_ROADS[S.season] || S.stage || was)) { moveRoad(S); if (S.hero) { const k = S.hero.kills; S.hero = makeHero(S, S.hero.kind); S.hero.kills = k; } }
   else if (sn.newGround && !S.openGround) {
     const at = SEASON_SPOTS.slice((S.season - 2) * sn.newGround, (S.season - 1) * sn.newGround);
     for (const [c, r] of at) S.spots.add(key(c, r));
@@ -1838,7 +1874,7 @@ export function snapshot(S) {
     v: 1, season: S.season, wave: S.wave, phase: S.phase, crowns: S.crowns, embers: S.embers, maxEmbers: S.maxEmbers,
     unlocked: S.unlocked, buffs: S.buffs, freeTower: S.freeTower, spots: [...S.spots], extraLeft: S.extraLeft,
     bossOff: S.bossOff, offers: S.offers, rs: S.rs, killed: S.killed, leaked: S.leaked, spawned: S.spawned,
-    earned: S.earned, groundTaken: S.groundTaken || 0, freeMove: !!S.freeMove, night: S.night || 0, nightHeld: S.nightHeld || 0, keptPaid: S.keptPaid || 0, killedPaid: S.killedPaid || 0, renownPaid: S.renownPaid || 0, diff: S.diff, marketSize: S.marketSize || 3, deedsRun: S.deedsRun, recap: S.recap || [], stars: S.stars || [], seasonLost: S.seasonLost || 0, ...(S.replay !== undefined ? { replay: S.replay } : {}), tal: S.tal || {}, wardLeft: S.wardLeft || 0, heroGuard: S.heroGuard || 0, ...(S.stage ? { stage: S.stage } : {}), ...(S.challenge ? { challenge: S.challenge } : {}), tough: S.tough || 1, noSpells: !!S.noSpells, stealMul: S.stealMul || 1, speedMul: S.speedMul || 1, cheap: S.cheap || {}, ...(S.hero ? { hero: { kind: S.hero.kind, goal: S.hero.goal, kills: S.hero.kills || 0, dealt: Math.round(S.hero.dealt || 0) } } : {}), towers: S.towers.map((t) => [t.kind, t.c, t.r, t.level, t.aim || null, t.path || 0, t.kills || 0, Math.round(t.dealt || 0), t.mcost ?? null, t.xcost ?? null]),
+    earned: S.earned, groundTaken: S.groundTaken || 0, freeMove: !!S.freeMove, night: S.night || 0, nightHeld: S.nightHeld || 0, keptPaid: S.keptPaid || 0, killedPaid: S.killedPaid || 0, renownPaid: S.renownPaid || 0, diff: S.diff, marketSize: S.marketSize || 3, deedsRun: S.deedsRun, recap: S.recap || [], stars: S.stars || [], seasonLost: S.seasonLost || 0, ...(S.replay !== undefined ? { replay: S.replay } : {}), tal: S.tal || {}, wardLeft: S.wardLeft || 0, heroGuard: S.heroGuard || 0, ...(S.stage ? { stage: S.stage } : {}), ...(S.stageMods ? { stageMods: S.stageMods } : {}), ptsGiven: S.ptsGiven || 0, ...(S.challenge ? { challenge: S.challenge } : {}), tough: S.tough || 1, noSpells: !!S.noSpells, stealMul: S.stealMul || 1, speedMul: S.speedMul || 1, cheap: S.cheap || {}, ...(S.hero ? { hero: { kind: S.hero.kind, goal: S.hero.goal, kills: S.hero.kills || 0, dealt: Math.round(S.hero.dealt || 0) } } : {}), towers: S.towers.map((t) => [t.kind, t.c, t.r, t.level, t.aim || null, t.path || 0, t.kills || 0, Math.round(t.dealt || 0), t.mcost ?? null, t.xcost ?? null]),
   };
 }
 
@@ -1857,7 +1893,7 @@ function checked(S) {
   S.stars = Array.isArray(S.stars) ? S.stars.slice(0, 4).map((x) => (int(x, 0, 3) ? x : 0)) : [];
   S.seasonLost = int(S.seasonLost, 0, 999) ? S.seasonLost : 0;
   if (S.replay !== undefined && !(int(S.replay, 0, 3) && S.replay === S.season)) delete S.replay;
-  if (S.stage && (!STAGES[S.stage] || S.replay !== STAGES[S.stage].look)) return null;
+  if (S.stage && (!STAGES[S.stage] || (S.replay !== undefined ? S.replay : S.season) !== STAGES[S.stage].look)) return null;
   if (S.challenge && !CHALLENGES[S.challenge]) delete S.challenge;
   for (const k of ['tough', 'stealMul', 'speedMul']) if (!(Number.isFinite(S[k]) && S[k] >= 1 && S[k] <= 3)) S[k] = 1;
   if (!S.cheap || typeof S.cheap !== 'object') S.cheap = {};
@@ -1875,7 +1911,7 @@ function restoreRaw(snap) {
   if (!snap || snap.v !== 1 || !Array.isArray(snap.towers)) return null;
   const S = newGame({ mode: 'season' });
   for (const k of ['season', 'wave', 'phase', 'crowns', 'embers', 'maxEmbers', 'freeTower', 'extraLeft', 'bossOff',
-    'offers', 'rs', 'killed', 'leaked', 'spawned', 'night', 'nightHeld', 'keptPaid', 'killedPaid', 'renownPaid', 'diff', 'marketSize', 'deedsRun', 'recap', 'groundTaken', 'freeMove', 'stars', 'seasonLost', 'replay', 'wardLeft', 'heroGuard', 'stage', 'challenge', 'tough', 'noSpells', 'stealMul', 'speedMul', 'cheap']) if (snap[k] !== undefined) S[k] = snap[k];
+    'offers', 'rs', 'killed', 'leaked', 'spawned', 'night', 'nightHeld', 'keptPaid', 'killedPaid', 'renownPaid', 'diff', 'marketSize', 'deedsRun', 'recap', 'groundTaken', 'freeMove', 'stars', 'seasonLost', 'replay', 'wardLeft', 'heroGuard', 'stage', 'challenge', 'tough', 'noSpells', 'stealMul', 'speedMul', 'cheap', 'stageMods', 'ptsGiven']) if (snap[k] !== undefined) S[k] = snap[k];
   if (snap.tal && typeof snap.tal === 'object') { S.tal = {}; for (const [k, v] of Object.entries(snap.tal)) if (Number.isFinite(v) || v === true) S.tal[k] = v; }
   if (S.stage && !STAGES[S.stage]) return null;
   if (S.season || S.stage) setRoadFor(S, S.season);

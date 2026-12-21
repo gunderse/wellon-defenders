@@ -6,7 +6,7 @@ import {
   pickOffer, totalEnemies, isSpot, EXTRA_SPOTS,
   snapshot, restore, SEASON_SPOTS, pullDown, pullDownRefund, SPELLS, castSpell, spellReady, spellLeft, canGoOn, goOn, nightSeason, DIFFS, diffOf, setDiff,
   ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
-  BOSS_MOVES, moveOn, tapBoss, tapFind, combosOf, combosAt, COMBOS,
+  BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, tapFind, combosOf, combosAt, COMBOS,
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
 } from './game.js';
 import * as sound from './sound.js';
@@ -106,6 +106,10 @@ function renderPauseCard() {
     ...(fight && fight.kills ? [el('p', { class: 'pbest', text: `Best tower: ${fight.level > 2 ? masterOf(fight).name : TOWERS[fight.kind].name}, ${fight.kills} turned back` })] : []),
     ...(S.hero && S.hero.kills ? [el('p', { class: 'pbest', text: `${HEROES[S.hero.kind].name.startsWith('The ') ? HEROES[S.hero.kind].name : HEROES[S.hero.kind].name.split(' ')[0]}: ${S.hero.kills} turned back` })] : []),
     el('p', { class: 'pnote', text: 'You can still build and upgrade while the road waits.' }),
+    ...(S.mode === 'season' && inRun ? [el('div', { class: 'pgo' }, [
+      el('button', { class: 'tround', 'aria-label': 'The hamlet', on: () => { showMap.kept = false; showHamlet(); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-hamlet.webp', alt: '' })]), el('span', { class: 'trname', text: 'Hamlet' })]),
+      el('button', { class: 'tround', 'aria-label': 'The map', on: () => { showMap.kept = false; showMap(backToField); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-map.webp', alt: '' })]), el('span', { class: 'trname', text: 'Map' })]),
+    ])] : []),
     el('button', { class: 'btn gold presume', text: 'Back to the fight', on: () => setPaused(false) }),
   );
 }
@@ -1089,29 +1093,72 @@ function countUp() {
 
 // Talent points come when a season is held, so the season's end offers them right there:
 // what's learned now counts from the next season on (the run's talents are read again).
-function seasonTalents() {
-  showTalents(() => { S.tal = { ...(perksNow().tal || {}) }; persist(); showSeasonEnd(true); });
+// The run's talents read again from the hamlet, keeping what the stage itself gives.
+function retal() {
+  const keep = ((S.stageMods || {}).reach || 0) + (S.replay !== undefined && S.stage && STAGES[S.stage] ? STAGES[S.stage].rules.reach || 0 : 0);
+  S.tal = { ...(perksNow().tal || {}) };
+  if (keep) S.tal.reach = (S.tal.reach || 0) + keep;
+  persist();
 }
+function seasonTalents() {
+  showTalents(() => { retal(); showSeasonEnd(true); });
+}
+// The hamlet and the map can be opened during a year (v0.50, Eric 21 Dec), from the pause card.
+const midYear = () => inRun && S.mode === 'season' && !S.over && S.phase !== 'won' && S.phase !== 'lost' && S.phase !== 'turned';
+function backToField() { retal(); overlay.hidden = true; renderSheet(); renderPauseCard(); }
+// One talent point for each season held in a year (v0.50, Eric 21 Dec), given on the season's card.
+function awardSeasonPoint() {
+  if (S.mode !== 'season' || S.replay !== undefined || S.night || (S.ptsGiven || 0) > S.season) return false;
+  S.ptsGiven = S.season + 1;
+  HAM.heldPts = (HAM.heldPts || 0) + 1;
+  store.set(HAMLET_KEY, HAM);
+  persist();
+  return true;
+}
+let roadPick = 'main';
 function showSeasonEnd(back = false) {
   if (sound.hasMusic()) sound.music(heroTheme(HERO)); // the hero you chose, over the season's recap
   const held = seasonOf(S);
+  const gotPoint = !back && awardSeasonPoint();
   const pts = pointsOf(HAM);
-  const next = SEASONS[S.season + 1];
-  overlay.replaceChildren(
-    el('div', { class: 'panel' }, [
-      el('p', { class: 'kicker', text: `${held.name} is over` }),
-      el('h1', { text: `${held.name} holds` }),
+  const ways = roadsAhead(S);
+  if (!back || !ways.includes(roadPick)) roadPick = 'main';
+  const nextSn = (w) => (w === 'main' ? SEASONS[S.season + 1] : STAGES[w].sn);
+  const go = () => { nextSeason(S, roadPick); persist(); scene(roadPick === 'main' ? SEASON_SCENES[S.season] : roadPick, () => { overlay.hidden = true; renderSheet(); }); };
+  const nx = nextSn(roadPick);
+  // The fork: one card per road, a tap picks it, the pinned button goes.
+  const fork = ways.length > 1 ? [
+    el('p', { class: 'forkhead', text: 'The road forks. Which way?' }),
+    el('div', { class: 'forks' }, ways.map((w) => {
+      const st = w === 'main' ? null : STAGES[w];
+      const boss = st ? st.boss : (SEASONS[S.season + 1].waves.find((x) => x.boss) || {}).boss;
+      return el('button', { class: 'fork' + (w === roadPick ? ' on' : ''), on: () => { roadPick = w; showSeasonEnd(true); } }, [
+        el('img', { class: 'fpic', src: `art/${(st && STAGE_ART[w]) || 'pt-' + (boss || 'breck')}.webp`, alt: '' }),
+        el('span', { class: 'fname', text: roadName(S, w) }),
+        el('span', { class: 'fsub', text: st ? st.rule : 'The year as it was made' }),
+        ...(boss ? [el('span', { class: 'fboss', text: 'Boss: ' + ENEMIES[boss].name })] : []),
+      ]);
+    })),
+  ] : [];
+  overlay.replaceChildren(dialog({
+    cls: 'seasonend fit', kicker: `${held.name} is over`, title: `${held.name} holds`, close: () => { overlay.hidden = true; renderSheet(); },
+    body: [
       seasonStars(),
       el('p', { class: 'narr', text: (SEASON_END[held.name] || (() => 'Hmm. One season held. Onward.'))(S.bossOff) }),
+      ...(gotPoint || (back && S.ptsGiven > S.season) ? [el('p', { class: 'levelup', text: 'A talent point for holding the season.' })] : []),
       ...recapGraphic(`${held.name}, wave by wave`),
-      el('p', { class: 'stats', text: `${S.embers} ${S.embers === 1 ? "ember" : "embers"} left. ${next.name} brings +${next.startBonus} crowns and mends ${next.mend} embers${next.newGround ? `, and clears ${next.newGround} new places to build` : ''}.` }),
-      ...(S.mode === 'season' ? [el('p', { class: 'stats roadnote', text: `The road takes a new line in ${next.name}. Towers where it runs are paid back in full, and until the first wave you can move any tower for all it cost.` })] : []),
-      ...(pts > 0 ? [el('button', { class: 'btn gold talnow', text: `Spend ${pts === 1 ? 'your talent point' : `${pts} talent points`}`, on: seasonTalents })] : []),
-      el('button', { class: 'primary go', text: `Into ${next.name}`, on: () => { nextSeason(S); persist(); scene(SEASON_SCENES[S.season], () => { overlay.hidden = true; renderSheet(); }); } }),
-    ]),
-  );
+      ...fork,
+      el('p', { class: 'stats', text: `${S.embers} ${S.embers === 1 ? 'ember' : 'embers'} left. ${nx.name} brings +${nx.startBonus || 0} crowns and mends ${nx.mend || 0} embers. Towers where the new road runs are paid back in full.` }),
+    ],
+    foot: [
+      el('div', { class: 'frow' }, [
+        ...(pts > 0 ? [el('button', { class: 'btn gold talnow', text: `Talents · ${pts}`, on: seasonTalents })] : []),
+        el('button', { class: 'primary go', text: `Into ${nx.name}`, on: go }),
+      ]),
+    ],
+  }));
   overlay.hidden = false;
-  if (S.levelUp > 0 && !back) sound.fromEvents([{ type: 'levelup' }]);
+  if ((S.levelUp > 0 || gotPoint) && !back) sound.fromEvents([{ type: 'levelup' }]);
   countUp();
 }
 
@@ -1136,6 +1183,7 @@ function bestTower() {
 function showEnd() {
   const won = S.phase === 'won';
   const sn = seasonOf(S);
+  if (won) S.gotPoint = awardSeasonPoint() || S.gotPoint;
   if (S.mode === 'season' && !S.banked) {
     S.banked = true;
     S.keptHome = S.replay !== undefined ? 0 : keptHome(S);
@@ -1148,6 +1196,7 @@ function showEnd() {
   const replayed = won && S.replay !== undefined;
   const home = S.mode === 'season'
     ? [el('p', { class: 'stats', text: `You bring ${S.brought || 0} crowns home to the hamlet${S.keptHome ? `, ${S.keptHome} of them from what was left in hand` : ''}, and ${Math.max(0, S.renownGot || 0)} renown.` }),
+      ...(S.gotPoint ? [el('p', { class: 'levelup', text: 'A talent point for holding the season.' })] : []),
       ...(S.levelUp > 0 ? [el('p', { class: 'levelup', text: `The hamlet reaches level ${levelOf(HAM).lv}: ${S.levelUp === 1 ? 'a talent point' : `${S.levelUp} talent points`} to spend.` })] : [])]
     : [];
   const buttons = [];
@@ -1382,14 +1431,14 @@ function startReplay(i, challenge) {
 }
 
 function showHamlet() {
-  inRun = false;
-  sound.music('hamlet');
+  const mid = midYear();
+  if (!mid) { inRun = false; sound.music('hamlet'); }
   const snap = savedRun();
   if (!hamPick || !BUILDINGS[hamPick]) hamPick = Object.keys(BUILDINGS).find((k) => canBuy(HAM, k)) || Object.keys(BUILDINGS).find((k) => nextLevel(HAM, k)) || 'counting';
   const chip = (img, label, on, badge) => el('button', { class: 'hchip', text: label, on, ...(badge ? { 'data-badge': badge } : {}) }, [el('img', { src: `art/${img.includes('.') ? img : img + '.webp'}`, alt: '' })]);
   const pts = pointsOf(HAM);
   overlay.replaceChildren(dialog({
-    cls: 'hamlet', kicker: 'Between runs', title: 'The hamlet', close: showTitle,
+    cls: 'hamlet', kicker: mid ? `${seasonOf(S).name}, wave ${S.wave + 1}` : 'Between runs', title: 'The hamlet', close: mid ? backToField : showTitle,
     body: [
       el('div', { class: 'hgrid' }, [
         el('div', { class: 'hleft' }, [hamletScene(), yearRoad()]),
@@ -1402,14 +1451,14 @@ function showHamlet() {
           el('div', { class: 'hchips' }, [
             chip('ui-md-talents', 'Talents', () => showTalents(showHamlet), pts > 0 ? String(pts) : ''),
             chip('ui-md-map', 'Map', () => showMap(showHamlet)),
-            chip(`pt-${HERO}`, 'Hero', () => openHeroes(showHamlet)),
+            ...(mid ? [] : [chip(`pt-${HERO}`, 'Hero', () => openHeroes(showHamlet))]),
             chip('ui-md-towers', 'Tree', () => showTree(showHamlet)),
-            chip('ui-md-tales', 'Tales', () => showTales()),
+            ...(mid ? [] : [chip('ui-md-tales', 'Tales', () => showTales())]),
             chip('ui-md-music', 'Music', () => showJukebox(showHamlet)),
             chip('ui-md-ledger', 'Ledger', () => showLedger(showHamlet)),
             chip('ui-md-deeds', `Deeds ${Object.keys(HAM.deeds || {}).length}/${DEEDS.length}`, showDeeds),
             chip('ui-md-gear', 'Settings', () => showSettings(showHamlet)),
-            ...(installPrompt && !standalone() ? [chip('hs-cottage1', 'Install', async () => {
+            ...(installPrompt && !standalone() && !mid ? [chip('hs-cottage1', 'Install', async () => {
               const p = installPrompt; installPrompt = null;
               try { await p.prompt(); } catch { /* the browser said no */ }
               showHamlet();
@@ -1418,7 +1467,10 @@ function showHamlet() {
         ]),
       ]),
     ],
-    foot: [
+    foot: mid ? [
+      el('p', { class: 'small midnote', text: 'Talents count from the next wave. Buildings help from your next year.' }),
+      el('button', { class: 'primary go', text: 'Back to the field', on: backToField }),
+    ] : [
       diffRow(() => showHamlet()),
       el('div', { class: 'frow' }, [
         ...(snap ? [el('button', { class: 'primary go', text: `Carry on: ${runLabel(snap)}`, on: () => carryOn(snap) })] : []),
@@ -1601,9 +1653,42 @@ overlay.replaceChildren = (...kids) => {
   const keep = oldBody && oldTitle ? { title: oldTitle.textContent, top: oldBody.scrollTop } : null;
   if (overlay.classList && overlay.classList.toggle) { overlay.classList.toggle('titlescreen', false); overlay.classList.toggle('scenescreen', false); overlay.classList.toggle('v42', false); }
   overlaySwap(...kids);
+  // A new screen always starts at the top: a story scene after a long card was opening scrolled
+  // down, with Skip and close above the window (Eric, 21 Dec).
+  if (!keep) overlay.scrollTop = 0;
   const newBody = q('.dbody'), newTitle = q('.dhead h1');
   if (keep && newBody && newTitle && newTitle.textContent === keep.title) newBody.scrollTop = keep.top;
+  fitSoon();
 };
+// Everything fits the window (Eric, 21 Dec: no scrolling to reach a button). A card or a 'fit'
+// dialog that is taller than the room it has is drawn smaller, down to two thirds, so its pinned
+// buttons always show; only a dialog that is a long list by nature still scrolls.
+let fitQueued = false;
+function fitSoon() {
+  if (fitQueued || typeof requestAnimationFrame !== 'function') return;
+  fitQueued = true;
+  requestAnimationFrame(() => { fitQueued = false; fitOverlay(); });
+}
+function fitOverlay() {
+  if (!overlay.querySelector || overlay.hidden) return;
+  const dlg = overlay.querySelector(':scope > .panel.dlg.fit');
+  if (dlg) {
+    const b = dlg.querySelector('.dbody');
+    if (!b) return;
+    b.style.zoom = '';
+    const need = b.scrollHeight, room = b.clientHeight;
+    if (need > room + 2) b.style.zoom = String(Math.max(0.62, (room / need) * 0.98));
+    return;
+  }
+  const pnl = overlay.querySelector(':scope > .panel:not(.dlg)');
+  if (pnl && !overlay.classList.contains('titlescreen') && !overlay.classList.contains('scenescreen')) {
+    pnl.style.zoom = '';
+    const cs = getComputedStyle(overlay), room = overlay.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const need = pnl.getBoundingClientRect().height;
+    if (need > room + 2) pnl.style.zoom = String(Math.max(0.62, (room / need) * 0.98));
+  }
+}
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', fitSoon);
 
 // ---------- dialogs ----------
 // Full-screen dialogs share one frame: a close button in the top left, the title, a body that
@@ -1792,7 +1877,11 @@ function mapPlaces() {
   return out;
 }
 function showMap(back = showHamlet) {
+  const mid = midYear();
+  const here = mid ? (S.stage || 's' + S.season) : null;
   const places = mapPlaces();
+  if (here && !showMap.kept) mapPick = here;
+  showMap.kept = !!here;
   if (!mapPick || !places.find((p) => p.id === mapPick)) mapPick = (places.filter((p) => p.open).pop() || places[0]).id;
   const pick = places.find((p) => p.id === mapPick);
   const badge = (p, c) => !!(HAM.badges || {})[`${p.kind === 'stage' ? p.id : 's' + p.i}:${c}`];
@@ -1815,7 +1904,7 @@ function showMap(back = showHamlet) {
   // the places
   for (const p of places) {
     const [x, y] = MAP_AT[p.id], r = p.kind === 'season' ? 24 : 18;
-    const g = sv('g', { class: `mnode ${p.kind}${p.open ? '' : ' shut'}${mapPick === p.id ? ' on' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${p.name}${p.open ? `, ${p.stars} of 3 stars` : ', not open yet'}` });
+    const g = sv('g', { class: `mnode ${p.kind}${p.open || p.id === here ? '' : ' shut'}${mapPick === p.id ? ' on' : ''}${p.id === here ? ' here' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${p.name}${p.open ? `, ${p.stars} of 3 stars` : ', not open yet'}` });
     const clip = `clip-${p.id}`;
     g.append(sv('clipPath', { id: clip }, [sv('circle', { cx: x, cy: y, r: r - 2 })]));
     g.append(sv('circle', { cx: x, cy: y, r: r + 3, class: 'mring' }));
@@ -1850,7 +1939,10 @@ function showMap(back = showHamlet) {
         ...(pick.open && savedYear ? [el('p', { class: 'small warn', text: 'Playing here ends the year you have saved.' })] : []),
       ]),
     ])],
-    foot: pick.open ? [
+    foot: mid ? [
+      el('p', { class: 'small midnote', text: here === pick.id ? 'You are here.' : 'Play a place from the map between years.' }),
+      el('button', { class: 'primary go', text: 'Back to the field', on: backToField }),
+    ] : pick.open ? [
       el('button', { class: 'primary go', text: pick.kind === 'season' ? `Play ${pick.name}` : 'Play this stage', on: () => play() }),
       ...['heroic', 'iron'].map((c) => el('button', { class: 'ghost chal' + (canChallenge ? '' : ' off'), ...(canChallenge ? {} : { disabled: 'true' }), text: CHALLENGES[c].name, on: () => play(c) })),
     ] : [el('button', { class: 'primary', text: 'Back', on: back })],
@@ -2658,11 +2750,28 @@ function drawRoad(g) {
       const cut = (q) => (q === 0 || q === pts.length - 1 ? 0 : 13) / len; // stop where the corner's curve begins
       const t0 = cut(r.from), t1 = 1 - cut(r.to);
       if (t1 <= t0) continue;
+      const pat = along(ax, ay, r.deg, 'repeat-x');
       g.beginPath(); g.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0); g.lineTo(ax + (bx - ax) * t1, ay + (by - ay) * t1);
-      g.lineWidth = ROAD_W; g.strokeStyle = along(ax, ay, r.deg, 'repeat-x'); g.stroke();
+      g.lineWidth = ROAD_W; g.strokeStyle = pat; g.stroke();
+      // The ends fade into the corner over a few steps, so a stretch and its corner meet without a
+      // hard seam (Eric, 21 Dec).
+      const fade = 4 / len;
+      for (const [from, dir] of [[t0, -1], [t1, 1]]) {
+        if ((dir < 0 && t0 === 0) || (dir > 0 && t1 === 1)) continue;
+        for (let k2 = 0; k2 < 3; k2++) {
+          const a0 = from + dir * fade * k2, a1 = from + dir * fade * (k2 + 1);
+          g.globalAlpha = 0.7 - 0.22 * k2;
+          g.beginPath(); g.moveTo(ax + (bx - ax) * a0, ay + (by - ay) * a0); g.lineTo(ax + (bx - ax) * a1, ay + (by - ay) * a1); g.stroke();
+        }
+        g.globalAlpha = 1;
+      }
     }
     g.restore();
-    stroke(22.5, 'rgba(60,42,24,0.06)');
+    // Packed earth, not pale sand: the whole road warmed and darkened a little, its edges darker
+    // still and its middle worn lighter, so it sits down in the grass (Eric, 21 Dec).
+    stroke(ROAD_W, 'rgba(92,62,34,0.26)');
+    stroke(ROAD_W - 7, 'rgba(255,238,205,0.07)');
+    stroke(ROAD_W - 12, 'rgba(255,238,205,0.05)');
   } else {
     stroke(22.5, dirt);
     stroke(22.5, 'rgba(60,42,24,0.10)');
@@ -2688,7 +2797,7 @@ function drawRoad(g) {
       const tuftArt = S.season === 0 ? 'fx-tuft' : S.season < 3 ? 'fx-tuft-dry' : null;
       if ((h >>> 2) % 4) {
         if (h % 2) continue; // half as many as the old drawn ones: each painted tuft is fuller
-        const off = side * (11 + (h % 3)), tx = x + nx * off, ty = y + ny * off, w = 6 + ((h >>> 5) % 3);
+        const off = side * (15 + (h % 3)), tx = x + nx * off, ty = y + ny * off, w = 6 + ((h >>> 5) % 3); // in the grass beside the road, never on its edge
         if (tuftArt && ready(tuftArt)) { const im = ART[tuftArt], hh = (w * im.naturalHeight) / im.naturalWidth; upright(tx, ty, () => g.drawImage(im, (h & 32 ? tx + w / 2 : tx - w / 2), ty - hh + 2, h & 32 ? -w : w, hh), g); continue; }
         if (S.season === 3) continue;
         g.strokeStyle = S.season ? 'rgba(150,130,70,0.85)' : 'rgba(96,120,58,0.9)';
@@ -3965,9 +4074,35 @@ function render() {
   for (const tx of S.texts) {
     if (tx.bark) { drawBark(tx); continue; }
     const k = tx.t / 0.9;
-    ctx.font = tx.big ? 'bold 20px Georgia, serif' : 'bold 12px Georgia, serif';
-    ctx.fillStyle = tx.stolen ? `rgba(224,110,90,${1 - k})` : tx.coin || tx.big ? `rgba(240,200,110,${1 - k})` : `rgba(127,178,230,${1 - k})`;
-    upright(tx.x, tx.y, () => ctx.fillText(tx.text, tx.x, tx.y - 18 * k));
+    // In the game's own letters (Eric, 21 Dec): the display face with a dark carved outline; the big
+    // calls ("Called early", "Driven off!") in gold leaf, popping in, numbers in bone or ember.
+    const a = Math.max(0, 1 - k * k);
+    upright(tx.x, tx.y, () => {
+      const y = tx.y - 18 * k;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.lineJoin = 'round';
+      if (tx.big) {
+        const pop = k < 0.12 ? 0.6 + (k / 0.12) * 0.55 : k < 0.2 ? 1.15 - ((k - 0.12) / 0.08) * 0.15 : 1;
+        ctx.translate(tx.x, y); ctx.scale(pop, pop);
+        ctx.font = '22px Lilita, Nunito, sans-serif';
+        ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,24,10,0.95)'; ctx.strokeText(tx.text, 0, 0);
+        const g = ctx.createLinearGradient(0, -16, 0, 4);
+        if (tx.stolen) { g.addColorStop(0, '#ffd0b8'); g.addColorStop(1, '#d4553a'); }
+        else { g.addColorStop(0, '#fff6dc'); g.addColorStop(0.55, '#f1cd7c'); g.addColorStop(1, '#c48a32'); }
+        ctx.fillStyle = g; ctx.fillText(tx.text, 0, 0);
+      } else if (tx.crow) {
+        ctx.font = 'italic 13px Fell, Georgia, serif';
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(30,20,10,0.9)'; ctx.strokeText(tx.text, tx.x, y);
+        ctx.fillStyle = '#f3e3bf'; ctx.fillText(tx.text, tx.x, y);
+      } else {
+        ctx.font = '13px Lilita, Nunito, sans-serif';
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(30,20,10,0.85)'; ctx.strokeText(tx.text, tx.x, y);
+        ctx.fillStyle = tx.stolen ? '#ff9a7a' : tx.coin ? '#f6d27a' : '#f5ecd6';
+        ctx.fillText(tx.text, tx.x, y);
+      }
+      ctx.restore();
+    });
   }
   // A soft shade at the screen's edges, so the bars read well over the field.
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

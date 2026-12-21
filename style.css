@@ -1784,3 +1784,27 @@ body:not(.wide) #cameocard .ccpic { width: 72px; height: 72px; }
 body:not(.wide) #cameocard .ccname { font-size: 18px; }
 #pop .rcard .ocombo { display: flex; align-items: center; gap: 8px; }
 #pop .rcard .ocombo img { flex: none; width: 30px; height: 30px; object-fit: contain; }
+/* v0.50 season-end card: a fitted dialog, and the fork in the road as one card per way. */
+.seasonend.dlg { max-width: 560px; width: 100%; }
+.seasonend .dbody { text-align: center; }
+.seasonend .narr { margin: 6px 0 8px; }
+.seasonend .levelup { margin: 4px 0 8px; }
+.forkhead { margin: 10px 0 6px; font: 400 18px Fell, Georgia, serif; color: #3b2a1c; }
+.forks { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0 0 6px; }
+.fork { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 8px 9px; border: 2px solid #b99a64; border-radius: 12px; background: linear-gradient(#f6ecd6, #e9dcbf); color: #3b2a1c; cursor: pointer; text-align: center; min-width: 0; }
+.fork.on { border-color: #d39a2c; background: linear-gradient(#fff3d2, #f1d99a); box-shadow: 0 0 0 3px rgba(224,170,60,.45), 0 6px 14px rgba(60,40,20,.25); }
+.fork .fpic { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; border: 2px solid #c9a24a; }
+.fork .fname { font: 400 16px Lilita, Nunito, sans-serif; line-height: 1.1; }
+.fork .fsub { font: 700 11.5px/1.3 Nunito, sans-serif; color: #6b5440; min-height: 3.9em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fork .fboss { font: 800 10.5px Nunito, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #a5543a; }
+/* v0.50: the hamlet and the map from the pause card. */
+#pausecard .pgo { display: flex; justify-content: center; gap: 22px; margin: 2px 0 10px; }
+#pausecard .pgo .tround { background: none; border: 0; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; }
+#pausecard .pgo .trpic { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; }
+#pausecard .pgo .trpic img { width: 100%; height: 100%; object-fit: contain; }
+#pausecard .pgo .trname { font: 400 14px Lilita, Nunito, sans-serif; color: #3a2614; }
+.dfoot .midnote { width: 100%; margin: 0; text-align: center; color: #6b5440; }
+.mnode.here .mring { stroke: #e06a3a; stroke-width: 4; }
+.seasonend .dfoot .frow { flex-wrap: nowrap; align-items: stretch; }
+.seasonend .dfoot .talnow { flex: 0 1 auto; margin: 0; white-space: nowrap; }
+.seasonend .dfoot .primary.go { flex: 1 1 auto; }
