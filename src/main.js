@@ -1497,6 +1497,7 @@ function showSettings(back) {
         ]),
         group('Playtest', [
           sw('Unlock everything', 'Every hero, tower, map place and tale, for testing. Your saved progress stays as it is.', PLAYTEST, () => { PLAYTEST = !PLAYTEST; store.set(PLAYTEST_KEY, PLAYTEST); if (!S.towers.length && !S.wave && !S.season) S.unlocked = { ...S.unlocked, ...unlockAll() }; }),
+          sw('Sharpness check', 'Shows screen numbers and a stripe test over the field, for a screenshot', DIAG, () => { DIAG = !DIAG; }),
           // A screen check for playtesting sharpness: what the field is drawn at against what shows.
           el('p', { class: 'ssub note', text: `Screen: ${window.devicePixelRatio || 1}x pixels, zoom ${((window.visualViewport && window.visualViewport.scale) || 1).toFixed(2)}, field drawn at ${canvas.width}×${canvas.height} for ${vw}×${vh} on screen (${(canvas.width / Math.max(1, vw)).toFixed(2)}x). Build v${VERSION}.` }),
           el('button', { class: 'srow', on: () => copyLog(back) }, [
@@ -2217,7 +2218,7 @@ const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
 // picture. Each one is resampled here, once, to the exact device pixels it covers (an area average,
 // which keeps detail without the softening Safari adds when it scales), then copied pixel for pixel.
 const PREP = new Map(), SRCPX = new Map();
-let prepBudget = 16; // new sizes made per frame at most, so a pulsing picture can't stall a frame
+let prepBudget = 16, blitN = [0, 0]; // exact-pixel draws and ordinary draws in the last frame // new sizes made per frame at most, so a pulsing picture can't stall a frame
 function srcPixels(n) {
   let p = SRCPX.get(n);
   if (p) return p;
@@ -2297,10 +2298,12 @@ function blit(c, n, x, y, w, h, fx = 1) {
         c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
         if (fx === -1) { c.translate(L + dw, T); c.scale(-1, 1); c.drawImage(bm, 0, 0); } else c.drawImage(bm, L, T);
         c.restore();
+        blitN[0]++;
         return;
       }
     }
   }
+  blitN[1]++;
   const sm = mip(n, img, w * (m ? Math.abs(m.a) : dpr * scale));
   if (fx !== 1) { c.save(); c.translate(x + w / 2, 0); c.scale(fx, 1); c.drawImage(sm, -w / 2, y, w, h); c.restore(); }
   else c.drawImage(sm, x, y, w, h);
@@ -3543,7 +3546,7 @@ function drawBossBar() {
 
 // ?diag in the address: a sharpness check drawn over the field. A patch of one-pixel stripes and
 // what the screen reports; if the stripes look grey and even, the field is shown pixel for pixel.
-const DIAG = typeof location !== 'undefined' && /[?&]diag\b/.test(location.search || '');
+let DIAG = typeof location !== 'undefined' && /[?&]diag\b/.test(location.search || '');
 function drawDiag() {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   const x0 = Math.round(12 * dpr), y0 = Math.round(170 * dpr), n = Math.round(60 * dpr);
@@ -3552,7 +3555,7 @@ function drawDiag() {
   for (let j = Math.round(n / 2); j < n; j += 2) ctx.fillRect(x0, y0 + j, n, 1);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const vv = window.visualViewport;
-  const lines = [`v${VERSION}`, `ratio ${window.devicePixelRatio} zoom ${vv ? vv.scale.toFixed(2) : '-'}`, `canvas ${canvas.width}x${canvas.height}`, `css ${vw}x${vh} inner ${window.innerWidth}x${window.innerHeight}`, `shown ${canvas.getBoundingClientRect().width.toFixed(1)} wide`, `exact pictures ${[...PREP.values()].filter(Boolean).length}`, `bitmap ${typeof createImageBitmap === 'function' ? 'yes' : 'no'}`];
+  const lines = [`v${VERSION}`, `ratio ${window.devicePixelRatio} zoom ${vv ? vv.scale.toFixed(2) : '-'}`, `canvas ${canvas.width}x${canvas.height}`, `css ${vw}x${vh} inner ${window.innerWidth}x${window.innerHeight}`, `shown ${canvas.getBoundingClientRect().width.toFixed(1)} wide`, `exact pictures ${[...PREP.values()].filter(Boolean).length}, files ${Object.keys(SRCBM).length}`, `bitmap ${typeof createImageBitmap === 'function' ? 'yes' : 'no'} transform ${ctx.getTransform ? 'yes' : 'no'}`, `last frame: exact ${blitN[0]}, ordinary ${blitN[1]}`];
   ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(80, 166, 250, 16 * lines.length + 8);
   ctx.fillStyle = '#fff'; ctx.font = '12px Nunito, sans-serif'; ctx.textAlign = 'left';
   lines.forEach((t, i) => ctx.fillText(t, 88, 182 + i * 16));
@@ -3740,6 +3743,7 @@ function render() {
   ctx.fillStyle = vg; ctx.fillRect(0, 0, vw, vh);
   drawPlaque(); // over the field, so foes on the road never cover it (Eric, 19 Dec)
   if (DIAG) drawDiag();
+  blitN = [0, 0];
   drawBossBar();
   if (pauseCard && (paused && !!overlay.hidden) === pauseCard.hidden) renderPauseCard(); // shown or hidden as dialogs come and go
   if (paused) {

@@ -2,4 +2,4 @@
 
 A tower defense game set in Wellon. Play it at https://gunderse.github.io/wellon-defenders/
 
-This repo only serves the built game on GitHub Pages (v0.48.1). The source lives elsewhere.
+This repo only serves the built game on GitHub Pages (v0.48.2). The source lives elsewhere.
