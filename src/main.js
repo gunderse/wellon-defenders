@@ -6,6 +6,7 @@ import {
   pickOffer, totalEnemies, isSpot, EXTRA_SPOTS,
   snapshot, restore, SEASON_SPOTS, pullDown, pullDownRefund, SPELLS, castSpell, spellReady, spellLeft, canGoOn, goOn, nightSeason, DIFFS, diffOf, setDiff,
   ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
+  BOSS_MOVES, moveOn, tapBoss, tapFind, combosOf, combosAt, COMBOS,
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
 } from './game.js';
 import * as sound from './sound.js';
@@ -37,6 +38,7 @@ const store = {
 const HAMLET_KEY = 'dtr-hamlet', RUN_KEY = 'dtr-run', SOUND_KEY = 'dtr-sound', TIPS_KEY = 'dtr-tips', DIFF_KEY = 'dtr-diff', BUZZ_KEY = 'dtr-buzz';
 let HAM = cleanHamlet(store.get(HAMLET_KEY));
 let buzzOn = store.get(BUZZ_KEY) !== false;
+const buzz = (ms) => { if (buzzOn && typeof navigator !== 'undefined' && navigator.vibrate) { try { navigator.vibrate(ms); } catch { /* not allowed */ } } };
 let lastSave = '';
 function persist() {
   if (S.mode !== 'season') return;
@@ -448,6 +450,18 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (S.phase === 'road') { painting = true; tryLay(ev); return; }
   const pl = plaque();
   if (pl && ev.clientX >= pl.x && ev.clientX <= pl.x + pl.w && ev.clientY >= pl.y && ev.clientY <= pl.y + pl.h) { plaqueTap(); return; }
+  // A boss's move or a find in the grass, tapped: answered or taken, and nothing else happens.
+  {
+    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
+    const said = tapBoss(S, wx, wy);
+    if (said) { buzz(12); renderHud(); return; }
+    const f = tapFind(S, wx, wy);
+    if (f) {
+      buzz(8); renderHud();
+      if (f.kind === 'crow') S.texts.push({ x: f.x, y: f.y - 40, text: CROW_NEWS[(crowN++) % CROW_NEWS.length], t: 0, crow: true });
+      return;
+    }
+  }
   // A tower or an empty ring under the finger always comes first: a hero standing beside it, or a
   // power still waiting for its target, never swallows the tap (Eric's phone, 21 Dec).
   const hitCell = cellAt(...toWorld(ev.clientX, ev.clientY));
@@ -667,6 +681,7 @@ function renderPop() {
         el('p', { class: 'otitle', text: TOWERS[pick].name }),
         el('p', { class: 'oblurb', text: TOWERS[pick].blurb + '.' }),
         statBars(pick, null, stats({ kind: pick, level: 1 }, S)),
+        ...combosAt(S, c, r, pick).map((cb) => el('p', { class: 'ocombo', text: `Combo here: ${cb.name}. ${cb.blurb}.` })),
         el('p', { class: 'ohint' + (ok ? ' go' : ' short'), text: ok ? 'Tap it again to build.' : `You need ${towerCost(S, pick) - S.crowns} more crowns.` }),
       );
     } else {
@@ -724,6 +739,7 @@ function renderPop() {
       nextUp ? statBars(t.kind, stats(t, S), nextUp) : statBars(t.kind, null, stats(t, S)),
       ...(hasAbility(t) ? [el('p', { class: 'oability' }, [el('b', { text: ABILITIES[t.kind].name + ': ' }), el('span', { text: ABILITIES[t.kind].blurb + '.' })])] : t.level === 2 && ABILITIES[t.kind] ? [el('p', { class: 'oability later', text: `At master level it learns ${ABILITIES[t.kind].name}.` })] : []),
       ...(!master && ups.length && ups[0].mastery ? [el('p', { class: 'oability' }, [el('b', { text: 'Mastery, the last upgrade (the crown and laurel button): ' }), el('span', { text: MASTERY.blurb + '.' })])] : []),
+      ...combosOf(S, t).map((cb) => el('p', { class: 'ocombo', text: `Combo: ${cb.name}. ${cb.blurb}.` })),
       ...(!PASSIVE[t.kind] ? [el('p', { class: 'tally', text: `This year: turned back ${t.kills || 0}, ${Math.round(t.dealt || 0)} harm done` })] : []),
       ...(armed ? [el('p', { class: 'ohint short', text: `Tap ✕ again to demolish it for ${pullDownRefund(t, S)} crowns.` })]
         : !ups.length && t.level === 2 && TOWERS[t.kind].masters ? [el('p', { class: 'ohint', text: 'A master path opens for it from Goldturn on.' })]
@@ -2255,7 +2271,7 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
   'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
   'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
-  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gdx-spring', 'gdx-summer', 'gdx-autumn', 'gdx-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss']) {
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gdx-spring', 'gdx-summer', 'gdx-autumn', 'gdx-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss', 'ic-f-chest', 'ic-crown']) {
   if (typeof Image === 'undefined') break;
   const img = new Image();
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
@@ -3426,6 +3442,7 @@ function figure(e, t) {
   return true;
 }
 function drawEnemy(e, t) {
+  if (e.under > 0) return; // a burrowed Auger shows only as its mound
   if (figure(e, t)) return;
   if (e.type === 'deserter' && ready('ic-raider')) {
     const bob = Math.sin(t * 10 + e.bob) * (e.stun > 0 ? 0 : 1.2);
@@ -3579,7 +3596,8 @@ function drawBossBar() {
   // kicker and name
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#d9b46a'; ctx.font = '800 9px Nunito, sans-serif';
-  ctx.fillText((S.night ? 'THE LONG NIGHT · ' : '') + 'BOSS', px, y + 12);
+  if (moveOn(b) && BOSS_MOVES[b.type]) { ctx.fillStyle = `rgba(255,236,170,${0.75 + 0.25 * Math.sin(S.time * 8)})`; ctx.fillText(BOSS_MOVES[b.type].hint.toUpperCase(), px, y + 12); }
+  else ctx.fillText((S.night ? 'THE LONG NIGHT · ' : '') + 'BOSS', px, y + 12);
   ctx.fillStyle = '#f6ead0'; ctx.font = (wide ? '17px' : '15px') + ' Lilita, Nunito, sans-serif';
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1;
   ctx.fillText(ENEMIES[b.type].name, px, y + (wide ? 28 : 26));
@@ -3637,6 +3655,95 @@ function drawDiag() {
   lines.forEach((t, i) => ctx.fillText(t, 88, 182 + i * 16));
   ctx.restore();
 }
+// A messenger crow's news (drafts, Claude's; nothing here is canon until Eric says so).
+const CROW_NEWS = ['Word from Greyveil: hold fast', 'Ouldeon sends his regards', 'The Wren sails at first light', 'A fox was seen near the mill', 'The Great Oak still stands', 'The Far Reach remembers'];
+let crowN = 0;
+// Finds in the grass: a bob, a gold ring that counts down, and the thing itself.
+function drawFinds() {
+  for (const f of S.finds || []) {
+    if (S.time >= f.until) continue;
+    const left = (f.until - S.time) / (f.until - f.born), born = Math.min(1, (S.time - f.born) * 3);
+    upright(f.x, f.y, () => {
+      const bob = Math.sin(S.time * 4 + f.x) * 2;
+      ctx.save();
+      ctx.globalAlpha = born * (left < 0.2 ? 0.4 + 0.6 * Math.abs(Math.sin(S.time * 10)) : 1);
+      ctx.strokeStyle = 'rgba(255,220,120,0.9)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(f.x, f.y, 15, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
+      ctx.fillStyle = `rgba(255,210,110,${0.18 + 0.1 * Math.sin(S.time * 6)})`;
+      ctx.beginPath(); ctx.arc(f.x, f.y, 14, 0, Math.PI * 2); ctx.fill();
+      if (f.kind === 'chest') fxArt('ic-f-chest', f.x, f.y - 2 + bob, 22);
+      else if (f.kind === 'spark') { fxArt('fx-wisp', f.x, f.y - 2 + bob, 22); fxArt('fx-flame', f.x, f.y - 4 + bob, 12); }
+      else fxArt('fx-feathers', f.x, f.y - 2 + bob, 24, 1, Math.sin(S.time * 3) * 0.2);
+      ctx.restore();
+    });
+  }
+}
+// What a boss is doing that a tap can answer: a pulsing ring, and the move's own mark.
+function drawBossMoves() {
+  for (const e of S.enemies) {
+    if (e.dead || !ENEMIES[e.type].boss || !moveOn(e)) continue;
+    upright(e.x, e.y, () => {
+      const p = 0.5 + 0.5 * Math.sin(S.time * 8);
+      ctx.save();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = `rgba(255,236,170,${0.55 + 0.4 * p})`;
+      ctx.beginPath(); ctx.arc(e.x, e.y - 8, 26 + 4 * p, 0, Math.PI * 2); ctx.stroke();
+      if (e.dash > 0) { fxArt('ic-crown', e.x + 12, e.y - 34 + Math.sin(S.time * 14) * 2, 16); }
+      if (e.under > 0) {
+        ctx.fillStyle = 'rgba(92,64,38,0.95)';
+        ctx.beginPath(); ctx.ellipse(e.x, e.y + 4, 16, 8, 0, Math.PI, 0); ctx.fill();
+        fxArt('fx-pebbles', e.x, e.y + 2, 30, 0.9, S.time * 2);
+      }
+      if (e.shield > 0 && e.shieldMax) {
+        ctx.strokeStyle = 'rgba(170,190,215,0.95)'; ctx.lineWidth = 4;
+        const k = e.shield / e.shieldMax;
+        ctx.beginPath(); ctx.arc(e.x, e.y - 8, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
+        ctx.fillStyle = 'rgba(150,170,200,0.22)'; ctx.beginPath(); ctx.arc(e.x, e.y - 8, 20, 0, Math.PI * 2); ctx.fill();
+      }
+      if (e.cry > 0) {
+        const k = 1 - e.cry / 1.8;
+        ctx.strokeStyle = `rgba(220,70,40,${0.5 + 0.4 * k})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(e.x, e.y - 8, 20 + 110 * k, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = '#fff3cf'; ctx.font = '800 9px Nunito, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('TAP', e.x, e.y + 30);
+      ctx.restore();
+    });
+  }
+}
+// Gold links between towers that make a combo.
+function drawCombos() {
+  ctx.save();
+  ctx.setLineDash([3, 4]);
+  ctx.lineWidth = 1.5;
+  const seen = new Set();
+  for (const t of S.towers) for (const cb of combosOf(S, t)) {
+    const k = [S.towers.indexOf(t), S.towers.indexOf(cb.mate)].sort().join('-') + cb.id;
+    if (seen.has(k)) continue; seen.add(k);
+    ctx.strokeStyle = `rgba(255,210,110,${selected && (selected.tower === t || selected.tower === cb.mate) ? 0.9 : 0.35})`;
+    const [ax, ay] = toScreen(t.x, t.y - 6), [bx, by] = toScreen(cb.mate.x, cb.mate.y - 6);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    setWorld();
+  }
+  ctx.restore();
+}
+// A new combo lights up: say so once, over the pair.
+let comboSeen = null;
+function checkCombos() {
+  const now = new Set();
+  for (const t of S.towers) for (const cb of combosOf(S, t)) now.add(cb.id + ':' + [t.c, t.r, cb.mate.c, cb.mate.r].join(','));
+  if (comboSeen) for (const t of S.towers) for (const cb of combosOf(S, t)) {
+    const k = cb.id + ':' + [t.c, t.r, cb.mate.c, cb.mate.r].join(',');
+    const k2 = cb.id + ':' + [cb.mate.c, cb.mate.r, t.c, t.r].join(',');
+    if (!comboSeen.has(k) && !comboSeen.has(k2) && t.kind === cb.a) {
+      S.texts.push({ x: (t.x + cb.mate.x) / 2, y: (t.y + cb.mate.y) / 2 - 30, text: 'Combo: ' + cb.name, t: 0, big: true });
+      sound.play && sound.play('levelup');
+    }
+  }
+  comboSeen = now;
+}
+
 // If Safari reloads the page mid-game (it does when it runs short of memory, often as the phone
 // turns), the game picks up the saved run instead of showing the title. This tab-only mark says a
 // run was on screen moments ago.
@@ -3729,6 +3836,8 @@ function render() {
     g.addColorStop(0, 'rgba(255,214,140,0.22)'); g.addColorStop(1, 'rgba(255,214,140,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, Math.PI * 2); ctx.fill();
   }
+  drawCombos();
+  checkCombos();
   for (const t of S.towers) upright(t.x, t.y, () => drawTower(t));
   drawMen();
   drawWard();
@@ -3751,7 +3860,9 @@ function render() {
   }
   // Walkers first, then fliers, then the boss on top, so the big ones never hide in the crowd.
   const layer = (e) => (ENEMIES[e.type].boss ? 2 : e.air > 0 ? 1 : 0);
+  drawFinds();
   for (const e of [...S.enemies].sort((a, b) => layer(a) - layer(b))) upright(e.x, e.y, () => drawEnemy(e, S.time));
+  drawBossMoves();
   // Burning enemies: a few flickering flames.
   for (const e of S.enemies) if (e.burn && !e.dead) upright(e.x, e.y, () => {
     const fl = 0.85 + 0.15 * Math.sin(S.time * 18 + e.bob);

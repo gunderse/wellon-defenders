@@ -298,6 +298,7 @@ const FROM_EVENT = {
   wavestart: 'wavestart', market: 'held', seasonend: 'held', bossenter: 'boss', bossoff: 'bossoff',
   call: 'call', lost: 'lost', won: 'won', spell: 'burst', heromove: 'anvil', heroskill: 'heroskill', herodown: 'herodown',
   heroback: 'heroback', ward: 'ward', levelup: 'levelup', manDown: 'mandown', ability: 'ability', mend: 'mend',
+  bossmove: 'call', answered: 'levelup', find: 'tap', found: 'coin', warcry: 'boss', emerge: 'call', chip: 'tap',
 };
 export function fromEvents(events) {
   for (const e of events) {

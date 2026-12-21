@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.48.5';
+export const VERSION = '0.49.0';
 export const W = 360;
 export const H = 640;
 
@@ -588,10 +588,10 @@ export const START = { crowns: 120, embers: 10, roadCrowns: 60 };
 export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
-  // v0.48.5: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
-  steady: { name: 'Steady', hp: 1.15, hpBy: [1.2, 1.2, 1.15, 1.02], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
+  // v0.49.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
+  steady: { name: 'Steady', hp: 1.15, hpBy: [1.2, 1.1, 1.15, 1.02], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
-  hard: { name: 'Hard', hp: 1.3, hpBy: [1.3, 1.35, 1.3, 1.32], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
+  hard: { name: 'Hard', hp: 1.3, hpBy: [1.3, 1.15, 1.22, 1.3], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
 };
 export const diffOf = (S) => DIFFS[S.diff] || DIFFS.steady;
 export const hpMulOf = (S) => { const d = diffOf(S); return d.hpBy ? d.hpBy[Math.min(S.season, d.hpBy.length - 1)] : d.hp; };
@@ -1084,9 +1084,55 @@ export function stats(t, S) {
   if (tal.reach && d.range) d.range = Math.round(d.range * (1 + tal.reach));
   if (tal.dmg && d.damage) d.damage *= 1 + tal.dmg;
   if (tal.mhp && d.mhp) d.mhp = Math.round(d.mhp * (1 + tal.mhp));
+  if (S) for (const cb of combosOf(S, t)) cb.apply(d, t.kind);
   const chill = S && !S.buffs.warm ? seasonOf(S).chill || 1 : 1;
   d.cooldown *= chill;
   return d;
+}
+
+// ---------- tower combos (v0.49, Eric 21 Dec; names and numbers are drafts) ----------
+// Two kinds of tower standing close together each gain something. A pair counts when their
+// centres are within COMBO_R of each other (next door, corner to corner, or one square between).
+export const COMBO_R = 90;
+export const COMBOS = [
+  { id: 'burning', name: 'Burning bolts', a: 'ballista', b: 'forge', blurb: 'The forge lights the ballista\'s bolts: each sets its mark burning',
+    apply: (d, k) => { if (k === 'ballista') d.burn = { dps: 7, time: 3 }; } },
+  { id: 'marked', name: 'Marked by lantern', a: 'watch', b: 'lamp', blurb: 'Arrows find what the lamp shows: the watch post hits a fifth harder',
+    apply: (d, k) => { if (k === 'watch' && d.damage) d.damage *= 1.2; } },
+  { id: 'chant', name: 'Ringing chant', a: 'signal', b: 'cairn', blurb: 'The keepers\' chant rings in the bells: stuns last half a second longer',
+    apply: (d, k) => { if (k === 'signal' && d.stun) d.stun += 0.5; } },
+  { id: 'tempered', name: 'Tempered steel', a: 'garrison', b: 'forge', blurb: 'The forge mends the militia\'s blades: the men hit a quarter harder',
+    apply: (d, k) => { if (k === 'garrison' && d.mdps) d.mdps *= 1.25; } },
+  { id: 'spotters', name: 'Spotters', a: 'ballista', b: 'lamp', blurb: 'The lamp lights far targets: the ballista reaches 15% further',
+    apply: (d, k) => { if (k === 'ballista' && d.range) d.range = Math.round(d.range * 1.15); } },
+];
+// The combos a tower is part of, worked out again only when towers are built or pulled down.
+export function combosOf(S, t) {
+  if (!S || !S.towers || t.c === undefined) return [];
+  const sig = S.towers.map((x) => x.kind + x.c + ',' + x.r).join('|');
+  if (S._comboSig !== sig) {
+    S._comboSig = sig;
+    S._combos = new Map();
+    for (const x of S.towers) {
+      const list = [];
+      for (const cb of COMBOS) {
+        const other = x.kind === cb.a ? cb.b : x.kind === cb.b ? cb.a : null;
+        if (!other) continue;
+        const mate = S.towers.find((y) => y !== x && y.kind === other && Math.hypot(y.x - x.x, y.y - x.y) <= COMBO_R);
+        if (mate) list.push({ ...cb, mate });
+      }
+      S._combos.set(x, list);
+    }
+  }
+  return S._combos.get(t) || [];
+}
+// Combos that would light up if a tower of this kind stood on this square (for the build card).
+export function combosAt(S, c, r, kind) {
+  const [x, y] = cellCenter(c, r);
+  return COMBOS.filter((cb) => {
+    const other = kind === cb.a ? cb.b : kind === cb.b ? cb.a : null;
+    return other && S.towers.some((t) => t.kind === other && Math.hypot(t.x - x, t.y - y) <= COMBO_R);
+  });
 }
 
 export const isSpot = (S, c, r) => S.openGround || S.spots.has(key(c, r));
@@ -1307,10 +1353,140 @@ export function pickOffer(S, k) {
   return true;
 }
 
+// ---------- tappable surprises (v0.49, Eric 21 Dec; kinds and rewards are drafts) ----------
+// Now and then during a wave something turns up in the grass beside the road for a few seconds:
+// a dropped strongbox (crowns), a stray hearth-spark (an ember back, or crowns at a full hearth),
+// or a messenger crow (a few crowns and a line of news). A tap takes it.
+export const FINDS = {
+  chest: { life: 7, weight: 5 },
+  spark: { life: 6, weight: 2 },
+  crow: { life: 8, weight: 3 },
+};
+function findStep(S, dt) {
+  S.finds = (S.finds || []).filter((f) => S.time < f.until);
+  if (S.findAt === undefined) S.findAt = S.time + 25 + rand(S) * 20;
+  if (S.time < S.findAt) return;
+  S.findAt = S.time + 35 + rand(S) * 30;
+  const free = [];
+  for (let c = 0; c < COLS; c++) for (let r = 1; r < ROWS - 1; r++) {
+    if (S.roadSet.has(key(c, r)) || isHearth(c, r) || towerAt(S, c, r) || isSpot(S, c, r)) continue;
+    free.push([c, r]);
+  }
+  if (!free.length) return;
+  const [c, r] = free[Math.floor(rand(S) * free.length)];
+  const kinds = Object.keys(FINDS), total = kinds.reduce((a, k) => a + FINDS[k].weight, 0);
+  let roll = rand(S) * total, kind = kinds[0];
+  for (const k of kinds) { if ((roll -= FINDS[k].weight) < 0) { kind = k; break; } }
+  const [x, y] = cellCenter(c, r);
+  S.finds.push({ kind, x, y, born: S.time, until: S.time + FINDS[kind].life });
+  S.events.push({ type: 'find' });
+}
+export function tapFind(S, x, y) {
+  const f = (S.finds || []).find((g) => Math.hypot(g.x - x, g.y - y) <= 30);
+  if (!f) return null;
+  S.finds = S.finds.filter((g) => g !== f);
+  let gain = 0;
+  if (f.kind === 'spark' && S.embers < S.maxEmbers) { S.embers++; S.texts.push({ x: f.x, y: f.y - 20, text: '+1 ember', t: 0, big: true }); }
+  else { gain = f.kind === 'chest' ? 10 + 5 * (S.season || 0) : f.kind === 'crow' ? 5 : 8; S.crowns += gain; S.texts.push({ x: f.x, y: f.y - 20, text: '+' + gain, t: 0, coin: true }); }
+  S.fx.push({ type: 'ring', x: f.x, y: f.y, r: 22, t: 0 });
+  S.events.push({ type: 'found', kind: f.kind });
+  return f;
+}
+
+// ---------- boss moves (v0.49, Eric 21 Dec; names and numbers are drafts) ----------
+// Each boss does one thing now and then that the player can answer with a tap on it:
+// Breck grabs crowns and runs (tap him to make him drop them), the great Auger burrows out of
+// reach (tap the mound to dig it up), Dreid raises a stone ward (tap it three times to crack it),
+// Vile draws breath for a war cry that hastens every foe near (tap to cut it short).
+// The bots never tap, so a move left unanswered costs something but never decides a year.
+export const BOSS_MOVES = {
+  breck: { every: 11, first: 6, name: 'Grab and run', hint: 'Tap Breck to make him drop the crowns' },
+  greatauger: { every: 15, first: 8, name: 'Burrow', hint: 'Tap the mound to dig it up' },
+  dreid: { every: 12, first: 6, name: 'Stone ward', hint: 'Tap Dreid to crack the ward' },
+  vile: { every: 12, first: 6, name: 'War cry', hint: 'Tap Vile to cut the cry short' },
+};
+export const moveOn = (e) => !!(e && (e.dash > 0 || e.under > 0 || e.shield > 0 || e.cry > 0));
+function bossMoves(S, e, dt) {
+  const mv = BOSS_MOVES[e.type];
+  if (!mv || e.dead) return;
+  if (e.dash > 0) { e.dash -= dt; if (e.dash <= 0) { e.dash = 0; if (e.loot) { S.texts.push({ x: e.x, y: e.y - 30, text: 'Got away with ' + e.loot, t: 0, stolen: true }); e.loot = 0; } } }
+  if (e.under > 0) { e.under -= dt; if (e.under <= 0) { e.under = 0; S.fx.push({ type: 'ring', x: e.x, y: e.y, r: 28, t: 0 }); S.events.push({ type: 'emerge' }); } }
+  if (e.shield > 0 && S.time > (e.shieldUntil || 0)) { e.shield = 0; e.shieldMax = 0; }
+  if (e.cry > 0) {
+    e.cry -= dt;
+    if (e.cry <= 0) {
+      e.cry = 0;
+      for (const o of S.enemies) if (!o.dead && o !== e && Math.hypot(o.x - e.x, o.y - e.y) <= 130) o.haste = S.time + 4;
+      S.fx.push({ type: 'ring', x: e.x, y: e.y, r: 130, t: 0, fire: true });
+      S.texts.push({ x: e.x, y: e.y - 40, text: 'War cry!', t: 0, big: true });
+      S.shake = Math.max(S.shake, 0.8);
+      S.events.push({ type: 'warcry' });
+    }
+  }
+  if (moveOn(e)) return;
+  e.mv = (e.mv === undefined ? mv.every - mv.first : e.mv) + dt;
+  if (e.mv < mv.every || e.stun > 0) return;
+  e.mv = 0;
+  if (e.type === 'breck') {
+    const took = Math.min(S.crowns, 25 + 5 * (S.season || 0));
+    if (!took) return;
+    S.crowns -= took; e.loot = took; e.dash = 3.2;
+    S.texts.push({ x: e.x, y: e.y - 30, text: '-' + took + ' crowns', t: 0, stolen: true });
+  } else if (e.type === 'greatauger') {
+    e.under = 2.2; e.air = 0;
+  } else if (e.type === 'dreid') {
+    e.shieldMax = e.shield = Math.round(e.maxHp * 0.1); e.shieldUntil = S.time + 9; e.taps = 0;
+  } else if (e.type === 'vile') {
+    e.cry = 1.8;
+  }
+  S.boss = S.boss || e;
+  S.events.push({ type: 'bossmove', kind: e.type });
+}
+// A tap at (x, y) in world units: answers a boss move under the finger. Returns what happened.
+export function tapBoss(S, x, y) {
+  if (S.phase !== 'wave') return null;
+  for (const e of S.enemies) {
+    if (e.dead || !ENEMIES[e.type].boss || !moveOn(e)) continue;
+    if (Math.hypot(e.x - x, e.y - 10 - y) > 36) continue;
+    if (e.dash > 0) {
+      if (e.loot) { S.crowns += e.loot; S.texts.push({ x: e.x, y: e.y - 30, text: '+' + e.loot + ' crowns back', t: 0, coin: true }); }
+      e.loot = 0; e.dash = 0; e.stun = Math.max(e.stun, 1.6);
+      S.events.push({ type: 'answered' }); return 'Breck dropped the crowns';
+    }
+    if (e.under > 0) {
+      e.under = 0; e.stun = Math.max(e.stun, 2); e.dug = S.time + 4;
+      S.fx.push({ type: 'ring', x: e.x, y: e.y, r: 34, t: 0 });
+      S.texts.push({ x: e.x, y: e.y - 34, text: 'Dug up!', t: 0, big: true });
+      S.events.push({ type: 'answered' }); return 'The Auger is dug up';
+    }
+    if (e.shield > 0) {
+      e.shield = Math.max(0, e.shield - Math.ceil(e.shieldMax / 3));
+      S.fx.push({ type: 'ring', x: e.x, y: e.y, r: 22, t: 0 });
+      if (e.shield <= 0) { e.shieldMax = 0; e.stun = Math.max(e.stun, 1); S.texts.push({ x: e.x, y: e.y - 34, text: 'Ward broken!', t: 0, big: true }); S.events.push({ type: 'answered' }); return 'The ward is broken'; }
+      S.events.push({ type: 'chip' }); return 'The ward cracks';
+    }
+    if (e.cry > 0) {
+      e.cry = 0; e.stun = Math.max(e.stun, 1.2);
+      S.texts.push({ x: e.x, y: e.y - 34, text: 'Cut short!', t: 0, big: true });
+      S.events.push({ type: 'answered' }); return 'The war cry is cut short';
+    }
+  }
+  return null;
+}
+// Harm that a boss's move soaks up first: little reaches a burrowed Auger, and Dreid's ward
+// takes the blows until it breaks. Returns what gets through.
+function soak(e, amount) {
+  if (e.under > 0) return amount * 0.3; // most blows glance off the earth
+  if (e.shield > 0) { const k = Math.min(e.shield, amount); e.shield -= k; if (e.shield <= 0) e.shieldMax = 0; return amount - k; }
+  return amount;
+}
+
 function damage(S, e, amount, pierce = 0, by = null) {
   if (e.dead) return;
   const armor = Math.max(0, (ENEMIES[e.type].armor || 0) - pierce);
-  amount = Math.max(1, Math.round((amount - armor) * (1 + (e.expose || 0))));
+  amount = Math.max(1, Math.round((amount - armor) * (1 + (e.expose || 0) + (e.dug > 0 && e.dug > (S.time || 0) ? 0.3 : 0))));
+  amount = Math.round(soak(e, amount));
+  if (!amount) return;
   e.hp -= amount;
   if (by) { by.dealt = (by.dealt || 0) + amount; e.by = by; }
   e.hit = 0.12;
@@ -1322,7 +1498,7 @@ function damage(S, e, amount, pierce = 0, by = null) {
 function burn(S, e, dt) {
   if (e.dead || !e.burn) return;
   e.burn.time -= dt;
-  e.hp -= e.burn.dps * dt;
+  e.hp -= soak(e, e.burn.dps * dt);
   if (e.burn.by) { e.burn.by.dealt = (e.burn.by.dealt || 0) + e.burn.dps * dt; e.by = e.burn.by; }
   if (e.burn.time <= 0) e.burn = null;
   if (e.hp <= 0) fell(S, e);
@@ -1398,6 +1574,7 @@ function fell(S, e) {
       // Bosses are driven off, never killed: the quest is still theirs to finish.
       S.bossOff = true;
       S.earned.bosses++;
+      if (e.loot) { S.crowns += e.loot; e.loot = 0; }
       if (S.deedsRun) S.deedsRun.off[e.type] = true;
       S.boss = null;
       S.texts.push({ x: e.x, y: e.y - 44, text: 'Driven off!', t: 0, big: true });
@@ -1426,6 +1603,7 @@ export function update(S, dt) {
     const zone = S.wardZone && S.time < S.wardZone.until ? S.wardZone : null;
     cameoStep(S, dt);
     broadsideStep(S, dt);
+    findStep(S, dt);
     const posts = garrisonPosts(S, dt);
     heroWalk(S, dt);
     if (heroUp(S) && !S.hero.walking) {
@@ -1436,6 +1614,7 @@ export function update(S, dt) {
       e.hit = Math.max(0, e.hit - dt);
       const def = ENEMIES[e.type];
       burn(S, e, dt);
+      if (def.boss) bossMoves(S, e, dt);
       // In a lamplighter's light: slower, and an Auger on the ground stays there.
       let slow = 0, expose = 0;
       for (const [t, ld] of lamps) {
@@ -1452,7 +1631,8 @@ export function update(S, dt) {
       e.expose = expose;
       if (e.stun > 0) e.stun -= dt;
       else {
-        const step = e.speed * (e.air > 0 ? def.hop.mul : 1) * (1 - (def.boss ? slow / 2 : slow)) * dt;
+        const quick = (e.dash > 0 ? 1.6 : 1) * (e.under > 0 ? 1.25 : 1) * (e.haste > S.time ? 1.3 : 1);
+        const step = e.speed * quick * (e.air > 0 ? def.hop.mul : 1) * (1 - (def.boss ? slow / 2 : slow)) * dt;
         const was = e.d;
         e.d += step;
         // The watch holds the road: a walker reaching them stops there (bosses and fliers pass).
@@ -1473,7 +1653,7 @@ export function update(S, dt) {
             break;
           }
         }
-        if (def.hop) {
+        if (def.hop && !(e.under > 0)) {
           if (e.air > 0) { e.air -= step; if (e.air <= 0) { e.air = 0; e.walk = 0; } }
           else if (!e.lit && (e.walk += step) >= def.hop.every) { e.air = def.hop.len; S.events.push({ type: 'takeoff' }); }
         }
@@ -1558,7 +1738,7 @@ export function update(S, dt) {
         S.events.push({ type: 'ember' });
       } else if (t.kind === 'ballista') {
         const target = pickTarget(t, inRange);
-        S.shots.push({ x: t.x, y: t.y - 8, px: t.x, py: t.y - 8, target, damage: def.damage, pierce: def.pierce, bolt: true, by: t });
+        S.shots.push({ x: t.x, y: t.y - 8, px: t.x, py: t.y - 8, target, damage: def.damage, pierce: def.pierce, bolt: true, burn: def.burn, by: t });
         S.events.push({ type: 'bolt' });
       } else if (t.kind === 'signal') {
         for (const e of inRange) {
