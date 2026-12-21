@@ -2188,7 +2188,7 @@ if (canBoot) bootLoad().catch(() => {}).finally(showTitle); else showTitle();
 // ---------- art ----------
 // Reused from Boneyard Harvest through the shared art kit (wellon-art-kit/export/art).
 // Towers, foes and bosses are Eric's own sheets (dtr-01 to dtr-03); code draws a foe only until its picture loads.
-const ART = {};
+const ART = {}, SRCBM = {};
 for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pine2', 'hs-tree', 'hs-tree2',
   'hs-cottage1', 'hs-cottage2', 'hs-cottage3', 'hs-plaza', 'hs-lm-flame', 'ic-raider', 'ic-r-watchman',
   'tw-watch', 'tw-watch2', 'tw-signal', 'tw-signal2', 'tw-ballista', 'tw-ballista2', 'dtr-hearth', 'dtr-gate',
@@ -2202,6 +2202,12 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
   img.src = `art/${n}.webp`;
   ART[n] = img;
+  // The same picture decoded again straight from its file, at full size, for the exact-pixel copies
+  // below. Safari on iPhone may keep a picture decoded at a smaller size once it has been drawn
+  // small, and every later copy made from it is then soft; a bitmap made from the file never is.
+  if (typeof fetch === 'function' && typeof createImageBitmap === 'function') {
+    fetch(img.src).then((r) => r.blob()).then((b) => createImageBitmap(b)).then((bm) => { SRCBM[n] = bm; bgKey = ''; }).catch(() => {});
+  }
 }
 const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
 // Pictures much bigger than the size they're drawn at come out soft or grainy, mostly on
@@ -2215,9 +2221,11 @@ let prepBudget = 16; // new sizes made per frame at most, so a pulsing picture c
 function srcPixels(n) {
   let p = SRCPX.get(n);
   if (p) return p;
-  const img = ART[n], w = img.naturalWidth, h = img.naturalHeight;
+  const bmp = SRCBM[n];
+  if (!bmp) return null; // not decoded from its file yet: drawn the ordinary way meanwhile
+  const w = bmp.width, h = bmp.height;
   const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
   p = { w, h, d: g.getImageData(0, 0, w, h).data };
   SRCPX.set(n, p);
   return p;
@@ -2253,7 +2261,7 @@ function prepared(n, dw, dh) {
   const key = n + '@' + dw + 'x' + dh;
   let c = PREP.get(key);
   if (c !== undefined) return c;
-  if (prepBudget <= 0) return null;
+  if (prepBudget <= 0 || !SRCBM[n]) return null;
   prepBudget--;
   // The result becomes an ImageBitmap, which the browser keeps ready on the graphics side; a canvas
   // filled from pixel data would be copied up again on every frame. Until it's ready the picture is
@@ -3533,6 +3541,23 @@ function drawBossBar() {
   ctx.restore();
 }
 
+// ?diag in the address: a sharpness check drawn over the field. A patch of one-pixel stripes and
+// what the screen reports; if the stripes look grey and even, the field is shown pixel for pixel.
+const DIAG = typeof location !== 'undefined' && /[?&]diag\b/.test(location.search || '');
+function drawDiag() {
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const x0 = Math.round(12 * dpr), y0 = Math.round(170 * dpr), n = Math.round(60 * dpr);
+  ctx.fillStyle = '#fff'; ctx.fillRect(x0, y0, n, n);
+  ctx.fillStyle = '#000'; for (let i = 0; i < n; i += 2) ctx.fillRect(x0 + i, y0, 1, Math.round(n / 2));
+  for (let j = Math.round(n / 2); j < n; j += 2) ctx.fillRect(x0, y0 + j, n, 1);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const vv = window.visualViewport;
+  const lines = [`v${VERSION}`, `ratio ${window.devicePixelRatio} zoom ${vv ? vv.scale.toFixed(2) : '-'}`, `canvas ${canvas.width}x${canvas.height}`, `css ${vw}x${vh} inner ${window.innerWidth}x${window.innerHeight}`, `shown ${canvas.getBoundingClientRect().width.toFixed(1)} wide`, `exact pictures ${[...PREP.values()].filter(Boolean).length}`, `bitmap ${typeof createImageBitmap === 'function' ? 'yes' : 'no'}`];
+  ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(80, 166, 250, 16 * lines.length + 8);
+  ctx.fillStyle = '#fff'; ctx.font = '12px Nunito, sans-serif'; ctx.textAlign = 'left';
+  lines.forEach((t, i) => ctx.fillText(t, 88, 182 + i * 16));
+  ctx.restore();
+}
 function render() {
   prepBudget = 16;
   tickCameoCard();
@@ -3714,6 +3739,7 @@ function render() {
   vg.addColorStop(0, 'rgba(18,13,8,0)'); vg.addColorStop(1, 'rgba(18,13,8,0.45)');
   ctx.fillStyle = vg; ctx.fillRect(0, 0, vw, vh);
   drawPlaque(); // over the field, so foes on the road never cover it (Eric, 19 Dec)
+  if (DIAG) drawDiag();
   drawBossBar();
   if (pauseCard && (paused && !!overlay.hidden) === pauseCard.hidden) renderPauseCard(); // shown or hidden as dialogs come and go
   if (paused) {
