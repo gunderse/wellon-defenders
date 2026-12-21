@@ -1,6 +1,6 @@
 // Keeps the game playable offline. Bump CACHE when shipping new files.
-const CACHE = 'defend-the-realm-v0.50.0';
-const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
+const CACHE = 'defend-the-realm-v0.51.0';
+const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './src/sheets.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
   './art/dtr-gate.webp',
   './art/fg-erwin.webp',
   './art/fg-erwin-act.webp',
@@ -182,7 +182,7 @@ const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game
   './art/pt-simonus.webp',
   './art/pt-pike.webp',
   './art/pt-fox.webp',
-  './art/pt-eryss.webp',
+  './art/pt-eryss.webp', './art/hf-erwin.webp', './art/hf-gideon.webp', './art/hf-simonus.webp', './art/hf-pike.webp', './art/hf-fox.webp', './art/hf-eryss.webp',
   './art/tw-lamp3a.webp',
   './art/tw-lamp3b.webp',
   './art/tw-signal3a.webp',

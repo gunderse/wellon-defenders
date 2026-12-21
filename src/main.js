@@ -1,4 +1,5 @@
 // Defend the Realm: drawing, input and screens.
+import { SHEETS, ABILITY_NAMES } from './sheets.js';
 import {
   VERSION, W, H, COLS, ROWS, CELL, TOP, GATE, HEARTH, ROAD, TOWERS, ENEMIES, SEASONS, seasonOf, nextSeason, OFFERS,
   newGame, newReplay, REPLAY_CROWNS, build, startWave, update, towerAt, canBuild, canUpgrade, upgrade, nextUpgrade, nextUpgrades, masterOf, stats, towerCost, AIMS, AIMED, aimOf, setAim, canCallEarly, callEarly, earlyBonus, MASTER_FROM, PASSIVE, POSTED, postOf, pointAt,
@@ -6,7 +7,7 @@ import {
   pickOffer, totalEnemies, isSpot, EXTRA_SPOTS,
   snapshot, restore, SEASON_SPOTS, pullDown, pullDownRefund, SPELLS, castSpell, spellReady, spellLeft, canGoOn, goOn, nightSeason, DIFFS, diffOf, setDiff,
   ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
-  BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, tapFind, combosOf, combosAt, COMBOS,
+  BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, SIDE_REWARD, changeDiff, tapFind, combosOf, combosAt, COMBOS,
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
 } from './game.js';
 import * as sound from './sound.js';
@@ -106,8 +107,13 @@ function renderPauseCard() {
     ...(fight && fight.kills ? [el('p', { class: 'pbest', text: `Best tower: ${fight.level > 2 ? masterOf(fight).name : TOWERS[fight.kind].name}, ${fight.kills} turned back` })] : []),
     ...(S.hero && S.hero.kills ? [el('p', { class: 'pbest', text: `${HEROES[S.hero.kind].name.startsWith('The ') ? HEROES[S.hero.kind].name : HEROES[S.hero.kind].name.split(' ')[0]}: ${S.hero.kills} turned back` })] : []),
     el('p', { class: 'pnote', text: 'You can still build and upgrade while the road waits.' }),
+    ...(S.mode === 'season' && inRun && S.replay === undefined ? [el('div', { class: 'pdiff' }, [
+      el('span', { class: 'pdk', text: 'Difficulty' }),
+      el('div', { class: 'pdrow' }, Object.keys(DIFFS).map((d) => el('button', { class: 'pd' + (S.diff === d ? ' on' : ''), text: DIFFS[d].name, on: () => { if (changeDiff(S, d)) { store.set(DIFF_KEY, d); persist(); } renderPauseCard(); } }))),
+      el('span', { class: 'pdnote', text: 'A change counts for foes from the next wave on.' }),
+    ])] : []),
     ...(S.mode === 'season' && inRun ? [el('div', { class: 'pgo' }, [
-      el('button', { class: 'tround', 'aria-label': 'The hamlet', on: () => { showMap.kept = false; showHamlet(); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-hamlet.webp', alt: '' })]), el('span', { class: 'trname', text: 'Hamlet' })]),
+      el('button', { class: 'tround' + (pointsOf(HAM) > 0 ? ' glowcall' : ''), 'aria-label': 'The hamlet', ...(pointsOf(HAM) > 0 ? { 'data-badge': String(pointsOf(HAM)) } : {}), on: () => { showMap.kept = false; showHamlet(); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-hamlet.webp', alt: '' })]), el('span', { class: 'trname', text: 'Hamlet' })]),
       el('button', { class: 'tround', 'aria-label': 'The map', on: () => { showMap.kept = false; showMap(backToField); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-map.webp', alt: '' })]), el('span', { class: 'trname', text: 'Map' })]),
     ])] : []),
     el('button', { class: 'btn gold presume', text: 'Back to the fight', on: () => setPaused(false) }),
@@ -279,6 +285,8 @@ function hideGuide() {
   setPaused(pausedBeforeGuide);
 }
 guideBtn.addEventListener('click', () => (guide.hidden ? showGuide() : hideGuide()));
+const mapBtn = document.getElementById('mapbtn');
+if (mapBtn) mapBtn.addEventListener('click', openJourney);
 // Space pauses on a keyboard; leaving the app pauses on a phone.
 // Keys on a computer: Space pauses, F changes speed, 1–9 pick a tower for the open ring (press
 // again to build), U upgrades the selected tower, Delete demolishes it (press twice), Q and W ready
@@ -1105,12 +1113,21 @@ function seasonTalents() {
 }
 // The hamlet and the map can be opened during a year (v0.50, Eric 21 Dec), from the pause card.
 const midYear = () => inRun && S.mode === 'season' && !S.over && S.phase !== 'won' && S.phase !== 'lost' && S.phase !== 'turned';
-function backToField() { retal(); overlay.hidden = true; renderSheet(); renderPauseCard(); }
+let mapPaused = false;
+function backToField() { retal(); overlay.hidden = true; if (mapPaused) { mapPaused = false; setPaused(false); } renderSheet(); renderPauseCard(); }
+// The map and hamlet button in the top bar, during a year.
+function openJourney() {
+  if (!midYear()) return;
+  if (!paused) { setPaused(true); mapPaused = true; }
+  showMap.kept = false;
+  showMap(backToField);
+}
 // One talent point for each season held in a year (v0.50, Eric 21 Dec), given on the season's card.
 function awardSeasonPoint() {
   if (S.mode !== 'season' || S.replay !== undefined || S.night || (S.ptsGiven || 0) > S.season) return false;
   S.ptsGiven = S.season + 1;
-  HAM.heldPts = (HAM.heldPts || 0) + 1;
+  S.sidePts = S.stage ? SIDE_REWARD.points : 0; // a side road held pays an extra point
+  HAM.heldPts = (HAM.heldPts || 0) + 1 + S.sidePts;
   store.set(HAMLET_KEY, HAM);
   persist();
   return true;
@@ -1128,14 +1145,19 @@ function showSeasonEnd(back = false) {
   const nx = nextSn(roadPick);
   // The fork: one card per road, a tap picks it, the pinned button goes.
   const fork = ways.length > 1 ? [
-    el('p', { class: 'forkhead', text: 'The road forks. Which way?' }),
+    el('div', { class: 'forkhead' }, [
+      el('span', { text: 'The road forks. Which way?' }),
+      el('button', { class: 'forkmap', on: () => { showMap.kept = false; showMap(() => showSeasonEnd(true), { fork: ways }); } }, [el('img', { src: 'art/ui-md-map.webp', alt: '' }), el('span', { text: 'See the map' })]),
+    ]),
+    el('p', { class: 'forknote', text: `Every road is one season long and comes back to the road to Deepcold, so none is shorter. A side road is harder going and pays for it: ${SIDE_REWARD.points} more talent point and ${SIDE_REWARD.crowns} crowns.` }),
     el('div', { class: 'forks' }, ways.map((w) => {
       const st = w === 'main' ? null : STAGES[w];
       const boss = st ? st.boss : (SEASONS[S.season + 1].waves.find((x) => x.boss) || {}).boss;
       return el('button', { class: 'fork' + (w === roadPick ? ' on' : ''), on: () => { roadPick = w; showSeasonEnd(true); } }, [
         el('img', { class: 'fpic', src: `art/${(st && STAGE_ART[w]) || 'pt-' + (boss || 'breck')}.webp`, alt: '' }),
         el('span', { class: 'fname', text: roadName(S, w) }),
-        el('span', { class: 'fsub', text: st ? st.rule : 'The year as it was made' }),
+        el('span', { class: 'fsub', text: st ? st.rule : 'The main road, the year as it was made' }),
+        el('span', { class: 'freward' + (st ? ' side' : '') , text: st ? `Side road · +${SIDE_REWARD.points} talent point, +${SIDE_REWARD.crowns} crowns` : 'Main road · no extra reward' }),
         ...(boss ? [el('span', { class: 'fboss', text: 'Boss: ' + ENEMIES[boss].name })] : []),
       ]);
     })),
@@ -1145,14 +1167,14 @@ function showSeasonEnd(back = false) {
     body: [
       seasonStars(),
       el('p', { class: 'narr', text: (SEASON_END[held.name] || (() => 'Hmm. One season held. Onward.'))(S.bossOff) }),
-      ...(gotPoint || (back && S.ptsGiven > S.season) ? [el('p', { class: 'levelup', text: 'A talent point for holding the season.' })] : []),
+      ...(gotPoint || (back && S.ptsGiven > S.season) ? [el('p', { class: 'levelup', text: S.sidePts ? `${1 + S.sidePts} talent points: one for the season, ${S.sidePts === 1 ? 'one' : S.sidePts} for taking the side road.` : 'A talent point for holding the season.' })] : []),
       ...recapGraphic(`${held.name}, wave by wave`),
       ...fork,
       el('p', { class: 'stats', text: `${S.embers} ${S.embers === 1 ? 'ember' : 'embers'} left. ${nx.name} brings +${nx.startBonus || 0} crowns and mends ${nx.mend || 0} embers. Towers where the new road runs are paid back in full.` }),
     ],
     foot: [
       el('div', { class: 'frow' }, [
-        ...(pts > 0 ? [el('button', { class: 'btn gold talnow', text: `Talents · ${pts}`, on: seasonTalents })] : []),
+        ...(pts > 0 ? [el('button', { class: 'btn gold talnow glowcall', 'data-badge': String(pts), text: 'Spend talents', on: seasonTalents })] : []),
         el('button', { class: 'primary go', text: `Into ${nx.name}`, on: go }),
       ]),
     ],
@@ -1814,7 +1836,7 @@ const JUKEBOX = [
   ['hero-erwin', "Erwin's Ember", 'Erwin Teluron', 'pt-erwin'],
   ['hero-gideon', "Gideon's Childhood", 'Gideon Castell', 'pt-gideon'],
   ['hero-simonus', 'Timeless Resonance', 'Simonus', 'pt-simonus'],
-  ['hero-pike', 'The Heist: This Means War', 'Pike Daggert', 'pt-pike'],
+  ['hero-pike', 'Pike\u2019s Half-Inch', 'Pike Daggert', 'pt-pike'],
   ['hero-fox', 'The Fox', 'The Fox', 'pt-fox'],
   ['hero-eryss', 'The Princess', 'Eryss', 'pt-eryss'],
   ['ouldeon', 'Ouldeon Theme', "Ouldeon's tales", 'pt-ouldeon'],
@@ -1876,11 +1898,16 @@ function mapPlaces() {
   });
   return out;
 }
-function showMap(back = showHamlet) {
-  const mid = midYear();
+function showMap(back = showHamlet, opts = {}) {
+  const mid = midYear() || !!opts.fork;
   const here = mid ? (S.stage || 's' + S.season) : null;
-  const places = mapPlaces();
-  if (here && !showMap.kept) mapPick = here;
+  // The year so far: the hamlet, then each season or side road taken (v0.51, Eric 21 Dec).
+  const route = mid ? ['hamlet', ...(S.route && S.route.length ? (S.route[0] === 's0' ? S.route : ['s0', ...S.route]) : ['s0'])] : [];
+  const forks = opts.fork || [];
+  const forkIds = forks.map((w) => (w === 'main' ? 's' + (S.season + 1) : w));
+  const places = mapPlaces().map((p) => (route.includes(p.id) || forkIds.includes(p.id) || p.id === here ? { ...p, open: true } : p));
+  if (forkIds.length && !showMap.kept) mapPick = forkIds[0];
+  else if (here && !showMap.kept) mapPick = here;
   showMap.kept = !!here;
   if (!mapPick || !places.find((p) => p.id === mapPick)) mapPick = (places.filter((p) => p.open).pop() || places[0]).id;
   const pick = places.find((p) => p.id === mapPick);
@@ -1898,13 +1925,16 @@ function showMap(back = showHamlet) {
   // the roads
   svg.append(line('hamlet', 's0', 'mroad'), line('s0', 's1', 'mroad'), line('s1', 's2', 'mroad'), line('s2', 's3', 'mroad'));
   for (const k of STAGE_ORDER) if (MAP_AT[k]) svg.append(line('s' + STAGES[k].after, k, 'mside'));
+  // the road taken this year, bold, and the ways ahead at a fork, glowing
+  for (let i = 1; i < route.length; i++) if (MAP_AT[route[i - 1]] && MAP_AT[route[i]]) svg.append(line(route[i - 1], route[i], 'mtaken'));
+  for (const f of forkIds) if (MAP_AT[here] && MAP_AT[f]) svg.append(line(here, f, 'mforkway'));
   // the hamlet
   const [hx, hy] = MAP_AT.hamlet;
   svg.append(sv('circle', { cx: hx, cy: hy, r: 12, class: 'mhome' }), sv('text', { x: hx + 18, y: hy + 4, class: 'mlabel' }, ['Your hamlet']));
   // the places
   for (const p of places) {
     const [x, y] = MAP_AT[p.id], r = p.kind === 'season' ? 24 : 18;
-    const g = sv('g', { class: `mnode ${p.kind}${p.open || p.id === here ? '' : ' shut'}${mapPick === p.id ? ' on' : ''}${p.id === here ? ' here' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${p.name}${p.open ? `, ${p.stars} of 3 stars` : ', not open yet'}` });
+    const g = sv('g', { class: `mnode ${p.kind}${p.open || p.id === here ? '' : ' shut'}${mapPick === p.id ? ' on' : ''}${p.id === here ? ' here' : ''}${forkIds.includes(p.id) ? ' forkopt' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${p.name}${p.open ? `, ${p.stars} of 3 stars` : ', not open yet'}` });
     const clip = `clip-${p.id}`;
     g.append(sv('clipPath', { id: clip }, [sv('circle', { cx: x, cy: y, r: r - 2 })]));
     g.append(sv('circle', { cx: x, cy: y, r: r + 3, class: 'mring' }));
@@ -1913,7 +1943,7 @@ function showMap(back = showHamlet) {
     g.append(sv('text', { x, y: y + r + 14, class: 'mname' }, [p.name]));
     if (p.open) g.append(sv('text', { x, y: y + r + 26, class: 'mstars' }, ['★'.repeat(p.stars) + '☆'.repeat(3 - p.stars)]));
     for (const [j, c] of ['heroic', 'iron'].entries()) if (badge(p, c)) g.append(sv('circle', { cx: x + r - 2 + j * 0, cy: y - r + 2 + j * 12, r: 5, class: 'mbadge ' + c }));
-    const go = () => { mapPick = p.id; showMap(back); };
+    const go = () => { mapPick = p.id; showMap.kept = true; showMap(back, opts); };
     if (g.addEventListener) { g.addEventListener('click', go); g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(); }); }
     svg.append(g);
   }
@@ -1927,7 +1957,7 @@ function showMap(back = showHamlet) {
       el('div', { class: 'tcard mapcard' }, [
         el('div', { class: 'tchead' }, [
           pick.open ? el('img', { class: 'oicon mappic', src: `art/${placeArt(pick)}.webp`, alt: '' }) : el('span', { class: 'oicon mappic q', text: '?' }),
-          el('div', {}, [el('p', { class: 'kick', text: pick.kind === 'season' ? `Season ${pick.i + 1} of 4` : `Stage · off the road after ${pick.after}` }), el('p', { class: 'otitle', text: pick.name })]),
+          el('div', {}, [el('p', { class: 'kick', text: pick.id === here ? 'You are here' : forkIds.includes(pick.id) ? 'A way ahead' : pick.kind === 'season' ? `Season ${pick.i + 1} of 4` : `Side road after ${pick.after}` }), el('p', { class: 'otitle', text: pick.name })]),
         ]),
         el('p', { class: 'oblurb', text: pick.open ? pick.blurb : pick.kind === 'season' ? 'Reach this season in a year to open it here.' : `Hold ${pick.after} once to open this stage.` }),
         ...(pick.rule && pick.open ? [el('p', { class: 'mrule', text: pick.rule })] : []),
@@ -1936,12 +1966,18 @@ function showMap(back = showHamlet) {
           el('span', { class: 'mbadges' }, ['heroic', 'iron'].map((c) => el('span', { class: 'mb ' + c + (badge(pick, c) ? ' got' : ''), text: `${CHALLENGES[c].name} ${badge(pick, c) ? '✓' : '·'}` }))),
         ])] : []),
         ...(pick.open ? [el('p', { class: 'small', text: canChallenge ? `Heroic: ${CHALLENGES.heroic.blurb} Iron: ${CHALLENGES.iron.blurb} The first win of each brings 30 renown.` : 'Win stars here once to open the Heroic and Iron challenges.' })] : []),
-        ...(pick.open && savedYear ? [el('p', { class: 'small warn', text: 'Playing here ends the year you have saved.' })] : []),
+        ...(pick.open && savedYear && !mid && !opts.fork ? [el('p', { class: 'small warn', text: 'Playing here ends the year you have saved.' })] : []),
       ]),
     ])],
-    foot: mid ? [
-      el('p', { class: 'small midnote', text: here === pick.id ? 'You are here.' : 'Play a place from the map between years.' }),
-      el('button', { class: 'primary go', text: 'Back to the field', on: backToField }),
+    foot: opts.fork ? [
+      el('p', { class: 'small midnote', text: forkIds.includes(pick.id) ? `${pick.name} is one of the ways ahead.` : here === pick.id ? 'You are here.' : 'The glowing places are the ways ahead.' }),
+      el('button', { class: 'primary go', text: 'Back to the fork', on: back }),
+    ] : mid ? [
+      el('p', { class: 'small midnote', text: here === pick.id ? `You are here: wave ${S.wave + 1} of ${waves()}, on ${DIFFS[S.diff] ? DIFFS[S.diff].name : 'Steady'}.` : route.includes(pick.id) ? 'Held earlier this year.' : 'Play a place from the map between years.' }),
+      el('div', { class: 'frow' }, [
+        el('button', { class: 'ghost', text: 'Hamlet', on: () => { showMap.kept = false; showHamlet(); } }),
+        el('button', { class: 'primary go', text: 'Back to the field', on: backToField }),
+      ]),
     ] : pick.open ? [
       el('button', { class: 'primary go', text: pick.kind === 'season' ? `Play ${pick.name}` : 'Play this stage', on: () => play() }),
       ...['heroic', 'iron'].map((c) => el('button', { class: 'ghost chal' + (canChallenge ? '' : ' off'), ...(canChallenge ? {} : { disabled: 'true' }), text: CHALLENGES[c].name, on: () => play(c) })),
@@ -2014,6 +2050,7 @@ function showHeroes(back, then = null) {
         el('p', { class: 'oblurb', text: d.blurb }),
         fact('Life', d.hp, 210), fact('Strength', d.sheet.str, 10), fact('Agility', d.sheet.agi, 10), fact('Lore', d.sheet.lore, 10),
         el('p', { class: 'hskill' }, [el('b', { text: d.skill.name + ': ' }), el('span', { text: d.skill.blurb + '.' })]),
+        ...(SHEETS[k] ? [el('button', { class: 'btn sheetbtn', text: 'Character sheet', on: () => showSheet(k, () => showHeroes(back, then)) })] : []),
       ]),
       ...(HERO === k && !then ? [el('span', { class: 'hchosen', text: 'Chosen' })] : []),
     ]);
@@ -2041,6 +2078,32 @@ function showHeroes(back, then = null) {
   overlay.hidden = false;
   // The hero you're looking at plays their own theme, where Eric has made one; never over a wave.
   if (S.phase !== 'wave') sound.music(lookOpen ? heroTheme(look) : 'title');
+}
+// The hero's full sheet from the Heroes of Wellon ledger in the Wellon library: figure, scores, gear, tale.
+function showSheet(k, back) {
+  const h = SHEETS[k], d = HEROES[k];
+  const mod = (v) => { const m = Math.floor((v - 10) / 2); return (m >= 0 ? '+' : '') + m; };
+  overlay.replaceChildren(dialog({
+    cls: 'sheetpanel fit', kicker: h.title, title: d.name, close: back,
+    body: [el('div', { class: 'csheet', 'data-tab': 'sheet' }, [
+      el('div', { class: 'cstabs' }, [['sheet', 'Sheet'], ['tale', 'Tale']].map(([t, label]) => el('button', { class: 'cstab' + (t === 'sheet' ? ' on' : ''), text: label, on: (ev) => { const box = ev.currentTarget.closest('.csheet'); box.dataset.tab = t; box.querySelectorAll('.cstabs button').forEach((b) => b.classList.toggle('on', b === ev.currentTarget)); fitSoon(); } }))),
+      el('div', { class: 'csfig' }, [el('img', { src: `art/hf-${k}.webp`, alt: '' })]),
+      el('div', { class: 'cscol cssheetcol' }, [
+        el('p', { class: 'csquote', text: `“${h.quote}”` }),
+        el('div', { class: 'csscores' }, ABILITY_NAMES.map(([id, label]) => el('div', { class: 'csscore' }, [el('span', { class: 'csl', text: label }), el('b', { text: String(h.scores[id]) }), el('span', { class: 'csm', text: mod(h.scores[id]) })]))),
+        el('dl', { class: 'csfacts' }, h.facts.flatMap(([a, b]) => [el('dt', { text: a }), el('dd', { text: b })])),
+        el('p', { class: 'cshead', text: 'Gear' }), el('ul', { class: 'csgear' }, h.gear.map((g) => el('li', { text: g }))),
+      ]),
+      el('div', { class: 'cscol cstalecol' }, [
+        el('p', { class: 'cshead', text: 'Tale' }), ...h.tale.map((t) => el('p', { class: 'cstale', text: t })),
+        ...(h.looks ? [el('p', { class: 'cshead', text: 'Looks' }), el('p', { class: 'cstale', text: h.looks })] : []),
+        el('dl', { class: 'csfacts', }, h.traits.flatMap(([a, b]) => [el('dt', { text: a }), el('dd', { text: b })])),
+      ]),
+    ])],
+    foot: [el('div', { class: 'frow' }, [el('button', { class: 'primary go', text: 'Back to the heroes', on: back }), el('button', { class: 'ghost', text: 'Wellon library', on: () => { sound.stopVoice(); location.href = 'https://gunderse.github.io/wellon-library/'; } })])],
+  }));
+  overlay.hidden = false;
+  fitSoon();
 }
 // A new year always opens on the hero screen with nobody picked.
 // The last hero you chose is shown and speaks, but nobody is committed until you say so.
@@ -2190,7 +2253,7 @@ function showTalents(back = showHamlet) {
   }));
   const t = TALENTS[talPick], r = rank(talPick), can = canLearn(HAM, talPick);
   const taken = forkOf(talPick) && rank(forkOf(talPick)) > 0;
-  const why = can ? '' : r >= t.max ? 'Learned in full.' : taken ? `You chose ${TALENTS[forkOf(talPick)].name} on this fork. Take all back to choose again.` : !open(talPick) ? `Learn ${TALENTS[above(talPick)].name} first.` : 'No points left. Runs bring renown, and each level gives a point.';
+  const why = can ? '' : r >= t.max ? 'Learned in full.' : taken ? `You chose ${TALENTS[forkOf(talPick)].name} on this fork. Take all back to choose again.` : !open(talPick) ? `Learn ${TALENTS[above(talPick)].name} first.` : 'No points left. Each season you hold brings one, and so does each level of renown.';
   const bInfo = BRANCHES.find((b) => b.id === t.branch);
   overlay.replaceChildren(dialog({
     cls: 'talentpanel v41', kicker: 'The hamlet grows', title: 'Talents', close: back,
@@ -2271,6 +2334,7 @@ function showTitle() {
       round('ui-md-tales', 'Tales', () => showTales(showTitle)),
       round('ui-md-music', 'Music', () => showJukebox(showTitle)),
       round('ui-md-gear', 'Settings', () => showSettings(showTitle)),
+      round('ui-md-ledger', 'Library', () => { sound.stopVoice(); location.href = 'https://gunderse.github.io/wellon-library/'; }),
     ]),
     ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 2), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
     el('p', { class: 'version', text: `Alpha v${VERSION}` }),
@@ -3899,6 +3963,7 @@ try {
 } catch { /* fine */ }
 function render() {
   markLive();
+  if (mapBtn) { const want = !midYear(); if (mapBtn.hidden !== want) mapBtn.hidden = want; }
   prepBudget = 16;
   tickCameoCard();
   if (!tipBox.hidden && (render.tipN = ((render.tipN || 0) + 1) % 15) === 0) placeTip();
@@ -3963,7 +4028,12 @@ function render() {
   }
   drawCombos();
   checkCombos();
-  for (const t of S.towers) upright(t.x, t.y, () => drawTower(t));
+  // Depth (Eric, 21 Dec): towers and walkers on the ground drawn back to front by where they stand on
+  // screen, so a tower nearer the bottom stands in front of a foe behind it. Fliers come later, on top.
+  const sy = (x, y) => (turned ? toScreen(x, y)[1] : y);
+  const ground = [...S.towers.map((t) => ({ t, at: sy(t.x, t.y + 12) })), ...S.enemies.filter((e) => !(e.air > 0)).map((e) => ({ e, at: sy(e.x, e.y + 10) }))].sort((a, b) => a.at - b.at);
+  drawFinds();
+  for (const g of ground) { if (g.t) upright(g.t.x, g.t.y, () => drawTower(g.t)); else upright(g.e.x, g.e.y, () => drawEnemy(g.e, S.time)); }
   drawMen();
   drawWard();
   drawHero();
@@ -3981,12 +4051,9 @@ function render() {
   // A small glint over towers a keepers' cairn is speeding up.
   for (const t of S.towers) if (t.boosted && S.phase === 'wave') {
     ctx.fillStyle = `rgba(240,180,60,${0.5 + 0.3 * Math.sin(S.time * 6 + t.c)})`;
-    upright(t.x, t.y, () => { ctx.beginPath(); ctx.arc(t.x + 13, t.y - 18, 2.5, 0, Math.PI * 2); ctx.fill(); });
+    upright(t.x, t.y, () => { ctx.beginPath(); ctx.arc(t.x - 14, t.y - 20, 2.5, 0, Math.PI * 2); ctx.fill(); }); // the other shoulder from the upgrade arrow
   }
-  // Walkers first, then fliers, then the boss on top, so the big ones never hide in the crowd.
-  const layer = (e) => (ENEMIES[e.type].boss ? 2 : e.air > 0 ? 1 : 0);
-  drawFinds();
-  for (const e of [...S.enemies].sort((a, b) => layer(a) - layer(b))) upright(e.x, e.y, () => drawEnemy(e, S.time));
+  for (const e of S.enemies) if (e.air > 0) upright(e.x, e.y, () => drawEnemy(e, S.time));
   drawBossMoves();
   // Burning enemies: a few flickering flames.
   for (const e of S.enemies) if (e.burn && !e.dead) upright(e.x, e.y, () => {
@@ -4587,4 +4654,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 
 
 // For checks in a test browser only (?debug in the address): a look at the running game.
-try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet }; } catch { /* not a browser */ }
+try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet, showHeroes, showSheet }; } catch { /* not a browser */ }

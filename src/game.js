@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.50.0';
+export const VERSION = '0.51.0';
 export const W = 360;
 export const H = 640;
 
@@ -588,13 +588,21 @@ export const START = { crowns: 120, embers: 10, roadCrowns: 60 };
 export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
-  // v0.50.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
-  steady: { name: 'Steady', hp: 1.15, hpBy: [1.2, 1.1, 1.15, 1.02], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
+  // v0.51.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
+  steady: { name: 'Steady', hp: 1.15, hpBy: [1.3, 1.2, 1.25, 1.1], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
-  hard: { name: 'Hard', hp: 1.3, hpBy: [1.3, 1.15, 1.22, 1.3], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
+  hard: { name: 'Hard', hp: 1.3, hpBy: [1.42, 1.28, 1.32, 1.38], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
 };
 export const diffOf = (S) => DIFFS[S.diff] || DIFFS.steady;
 export const hpMulOf = (S) => { const d = diffOf(S); return d.hpBy ? d.hpBy[Math.min(S.season, d.hpBy.length - 1)] : d.hp; };
+// Change the difficulty in the middle of a year (v0.51, Eric 21 Dec): foes that come after this
+// are as strong as the new setting makes them, and the hamlet's share is paid at its rate. The
+// hearth and crowns the year started with stay as they are.
+export function changeDiff(S, d) {
+  if (!DIFFS[d] || S.diff === d) return false;
+  S.diff = d;
+  return true;
+}
 // Set the difficulty of a year that hasn't started yet.
 export function setDiff(S, d) {
   if (!DIFFS[d] || S.towers.length || S.season || S.wave || S.night || !['prep', 'road'].includes(S.phase)) return false;
@@ -898,6 +906,9 @@ export function roadsAhead(S) {
   if (tier < 1 || tier > 2) return [];
   return ['main', ...STAGE_ORDER.filter((id) => STAGES[id].look === tier)];
 }
+// A side road is harder going (its own rules) and pays for it: an extra talent point when it is held
+// (main.js gives the points) and crowns on the way back to the main road. Drafts.
+export const SIDE_REWARD = { points: 1, crowns: 40 };
 export const roadName = (S, pick) => (pick === 'main' ? SEASONS[S.season + 1].name : STAGES[pick].name);
 
 export function newStage(id, opts = {}) {
@@ -924,9 +935,10 @@ export function nextSeason(S, pick = 'main') {
   const ways = roadsAhead(S);
   if (!ways.includes(pick)) pick = 'main';
   const was = S.stage;
-  if (was && S.replay === undefined) { clearStageRules(S); delete S.stage; }
+  if (was && S.replay === undefined) { clearStageRules(S); delete S.stage; S.crowns += SIDE_REWARD.crowns; }
   S.season++;
   if (pick !== 'main') { S.stage = pick; applyStageRules(S, STAGES[pick].rules, true); }
+  S.route = [...(S.route || []), pick === 'main' ? 's' + S.season : pick]; // the year's road, for the map
   S.recap = [];
   if (S.deedsRun) S.deedsRun.seasonLeak = 0;
   S.seasonLost = 0;
@@ -1874,7 +1886,7 @@ export function snapshot(S) {
     v: 1, season: S.season, wave: S.wave, phase: S.phase, crowns: S.crowns, embers: S.embers, maxEmbers: S.maxEmbers,
     unlocked: S.unlocked, buffs: S.buffs, freeTower: S.freeTower, spots: [...S.spots], extraLeft: S.extraLeft,
     bossOff: S.bossOff, offers: S.offers, rs: S.rs, killed: S.killed, leaked: S.leaked, spawned: S.spawned,
-    earned: S.earned, groundTaken: S.groundTaken || 0, freeMove: !!S.freeMove, night: S.night || 0, nightHeld: S.nightHeld || 0, keptPaid: S.keptPaid || 0, killedPaid: S.killedPaid || 0, renownPaid: S.renownPaid || 0, diff: S.diff, marketSize: S.marketSize || 3, deedsRun: S.deedsRun, recap: S.recap || [], stars: S.stars || [], seasonLost: S.seasonLost || 0, ...(S.replay !== undefined ? { replay: S.replay } : {}), tal: S.tal || {}, wardLeft: S.wardLeft || 0, heroGuard: S.heroGuard || 0, ...(S.stage ? { stage: S.stage } : {}), ...(S.stageMods ? { stageMods: S.stageMods } : {}), ptsGiven: S.ptsGiven || 0, ...(S.challenge ? { challenge: S.challenge } : {}), tough: S.tough || 1, noSpells: !!S.noSpells, stealMul: S.stealMul || 1, speedMul: S.speedMul || 1, cheap: S.cheap || {}, ...(S.hero ? { hero: { kind: S.hero.kind, goal: S.hero.goal, kills: S.hero.kills || 0, dealt: Math.round(S.hero.dealt || 0) } } : {}), towers: S.towers.map((t) => [t.kind, t.c, t.r, t.level, t.aim || null, t.path || 0, t.kills || 0, Math.round(t.dealt || 0), t.mcost ?? null, t.xcost ?? null]),
+    earned: S.earned, groundTaken: S.groundTaken || 0, freeMove: !!S.freeMove, night: S.night || 0, nightHeld: S.nightHeld || 0, keptPaid: S.keptPaid || 0, killedPaid: S.killedPaid || 0, renownPaid: S.renownPaid || 0, diff: S.diff, marketSize: S.marketSize || 3, deedsRun: S.deedsRun, recap: S.recap || [], stars: S.stars || [], seasonLost: S.seasonLost || 0, ...(S.replay !== undefined ? { replay: S.replay } : {}), tal: S.tal || {}, wardLeft: S.wardLeft || 0, heroGuard: S.heroGuard || 0, ...(S.stage ? { stage: S.stage } : {}), ...(S.stageMods ? { stageMods: S.stageMods } : {}), ptsGiven: S.ptsGiven || 0, ...(S.route ? { route: S.route } : {}), ...(S.challenge ? { challenge: S.challenge } : {}), tough: S.tough || 1, noSpells: !!S.noSpells, stealMul: S.stealMul || 1, speedMul: S.speedMul || 1, cheap: S.cheap || {}, ...(S.hero ? { hero: { kind: S.hero.kind, goal: S.hero.goal, kills: S.hero.kills || 0, dealt: Math.round(S.hero.dealt || 0) } } : {}), towers: S.towers.map((t) => [t.kind, t.c, t.r, t.level, t.aim || null, t.path || 0, t.kills || 0, Math.round(t.dealt || 0), t.mcost ?? null, t.xcost ?? null]),
   };
 }
 
@@ -1911,7 +1923,7 @@ function restoreRaw(snap) {
   if (!snap || snap.v !== 1 || !Array.isArray(snap.towers)) return null;
   const S = newGame({ mode: 'season' });
   for (const k of ['season', 'wave', 'phase', 'crowns', 'embers', 'maxEmbers', 'freeTower', 'extraLeft', 'bossOff',
-    'offers', 'rs', 'killed', 'leaked', 'spawned', 'night', 'nightHeld', 'keptPaid', 'killedPaid', 'renownPaid', 'diff', 'marketSize', 'deedsRun', 'recap', 'groundTaken', 'freeMove', 'stars', 'seasonLost', 'replay', 'wardLeft', 'heroGuard', 'stage', 'challenge', 'tough', 'noSpells', 'stealMul', 'speedMul', 'cheap', 'stageMods', 'ptsGiven']) if (snap[k] !== undefined) S[k] = snap[k];
+    'offers', 'rs', 'killed', 'leaked', 'spawned', 'night', 'nightHeld', 'keptPaid', 'killedPaid', 'renownPaid', 'diff', 'marketSize', 'deedsRun', 'recap', 'groundTaken', 'freeMove', 'stars', 'seasonLost', 'replay', 'wardLeft', 'heroGuard', 'stage', 'challenge', 'tough', 'noSpells', 'stealMul', 'speedMul', 'cheap', 'stageMods', 'ptsGiven', 'route']) if (snap[k] !== undefined) S[k] = snap[k];
   if (snap.tal && typeof snap.tal === 'object') { S.tal = {}; for (const [k, v] of Object.entries(snap.tal)) if (Number.isFinite(v) || v === true) S.tal[k] = v; }
   if (S.stage && !STAGES[S.stage]) return null;
   if (S.season || S.stage) setRoadFor(S, S.season);
