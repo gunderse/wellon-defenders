@@ -2143,7 +2143,45 @@ function showTitle() {
   overlay.hidden = false;
   sound.music('title');
 }
-showTitle();
+// Before the title: every picture the game uses is fetched and decoded behind a short loading
+// screen, so nothing pops in later (Eric, 21 Dec). The list is the offline list in sw.js. The
+// loading screen shows only if loading takes more than a moment, and never holds the game more
+// than 12 seconds. After the title, the first songs and the voices follow quietly in the background.
+async function bootLoad() {
+  let list = [];
+  try { const t = await (await fetch('sw.js', { cache: 'no-cache' })).text(); list = [...t.matchAll(/'\.\/(art\/[^']+\.(?:webp|svg|png))'/g)].map((m) => m[1]); } catch { return; }
+  if (!list.length) return;
+  const box = el('div', { id: 'boot' }, [
+    el('p', { class: 'bkick', text: 'A tale from Wellon' }),
+    el('h1', { text: 'Defend the Realm' }),
+    el('div', { class: 'bbar' }, [el('span')]),
+    el('p', { class: 'bnote', text: 'Gathering the Far Reach' }),
+  ]);
+  const shown = setTimeout(() => document.body.append(box), 150);
+  let done = 0;
+  const bar = box.querySelector('.bbar span');
+  const one = (src) => new Promise((res) => {
+    const im = new Image();
+    const fin = () => { done++; if (bar) bar.style.width = `${Math.round((100 * done) / list.length)}%`; res(); };
+    im.onload = () => { (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(fin); };
+    im.onerror = fin;
+    im.src = src;
+  });
+  const queue = [...list];
+  const worker = async () => { while (queue.length) await one(queue.shift()); };
+  await Promise.race([Promise.all(Array.from({ length: 8 }, worker)), new Promise((r) => setTimeout(r, 12000))]);
+  try { if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]); } catch { /* fonts are nice, not needed */ }
+  clearTimeout(shown);
+  if (box.parentNode) { box.classList.add('out'); setTimeout(() => box.remove(), 450); }
+  bgKey = ''; // the ground is drawn again with every picture in hand
+  // In the background, one at a time: the calm song, the first wave's song, then every voice line.
+  setTimeout(async () => {
+    const later = [sound.CALM, ...new Set(Object.values(sound.TRACKS))].slice(0, 3).concat([...VOICED].map((k) => `voice/${k}.mp3`));
+    for (const u of later) { try { await fetch(u); } catch { /* offline; it streams when needed */ } }
+  }, 3000);
+}
+const canBoot = typeof window !== 'undefined' && window.location && /^https?:$/.test(window.location.protocol || '') && typeof fetch === 'function' && typeof Image !== 'undefined' && typeof document !== 'undefined' && document.body && typeof document.body.append === 'function';
+if (canBoot) bootLoad().catch(() => {}).finally(showTitle); else showTitle();
 
 // ---------- drawing ----------
 
@@ -2169,6 +2207,96 @@ const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
 // Pictures much bigger than the size they're drawn at come out soft or grainy, mostly on
 // phones (Safari scales in one step). So each picture is halved in steps, once, down to near
 // the pixels it fills on this screen, and that smaller copy is what gets drawn.
+// Sharp pictures on every screen (Eric's iPhone, 21 Dec): the browser is never asked to shrink a
+// picture. Each one is resampled here, once, to the exact device pixels it covers (an area average,
+// which keeps detail without the softening Safari adds when it scales), then copied pixel for pixel.
+const PREP = new Map(), SRCPX = new Map();
+let prepBudget = 16; // new sizes made per frame at most, so a pulsing picture can't stall a frame
+function srcPixels(n) {
+  let p = SRCPX.get(n);
+  if (p) return p;
+  const img = ART[n], w = img.naturalWidth, h = img.naturalHeight;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  p = { w, h, d: g.getImageData(0, 0, w, h).data };
+  SRCPX.set(n, p);
+  return p;
+}
+// Weights of source cells covering each destination cell along one axis.
+function spans(sn, dn) {
+  const r = sn / dn, out = [];
+  for (let i = 0; i < dn; i++) {
+    const a = i * r, b = a + r, list = [];
+    for (let s = Math.floor(a); s < Math.min(sn, Math.ceil(b)); s++) { const wgt = Math.min(b, s + 1) - Math.max(a, s); if (wgt > 0) list.push(s, wgt / r); }
+    out.push(list);
+  }
+  return out;
+}
+function resampleTo(src, dw, dh) {
+  const { w: sw, h: sh, d } = src, xs = spans(sw, dw), ys = spans(sh, dh);
+  const mid = new Float32Array(dw * sh * 4); // horizontal pass, premultiplied
+  for (let y = 0; y < sh; y++) for (let x = 0; x < dw; x++) {
+    const L = xs[x]; let r = 0, g = 0, b = 0, a = 0;
+    for (let k = 0; k < L.length; k += 2) { const i = (y * sw + L[k]) * 4, wa = L[k + 1] * d[i + 3]; r += d[i] * wa; g += d[i + 1] * wa; b += d[i + 2] * wa; a += wa; }
+    const o = (y * dw + x) * 4; mid[o] = r; mid[o + 1] = g; mid[o + 2] = b; mid[o + 3] = a;
+  }
+  const out = new ImageData(dw, dh), q = out.data;
+  for (let y = 0; y < dh; y++) { const L = ys[y]; for (let x = 0; x < dw; x++) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let k = 0; k < L.length; k += 2) { const i = (L[k] * dw + x) * 4, wt = L[k + 1]; r += mid[i] * wt; g += mid[i + 1] * wt; b += mid[i + 2] * wt; a += mid[i + 3] * wt; }
+    const o = (y * dw + x) * 4;
+    if (a > 0) { q[o] = r / a; q[o + 1] = g / a; q[o + 2] = b / a; q[o + 3] = a; }
+  } }
+  return out;
+}
+function prepared(n, dw, dh) {
+  const key = n + '@' + dw + 'x' + dh;
+  let c = PREP.get(key);
+  if (c !== undefined) return c;
+  if (prepBudget <= 0) return null;
+  prepBudget--;
+  // The result becomes an ImageBitmap, which the browser keeps ready on the graphics side; a canvas
+  // filled from pixel data would be copied up again on every frame. Until it's ready the picture is
+  // drawn the ordinary way, and the ground is redrawn once it arrives.
+  PREP.set(key, null);
+  if (PREP.size > 700) PREP.delete(PREP.keys().next().value);
+  try {
+    const out = resampleTo(srcPixels(n), dw, dh);
+    if (typeof createImageBitmap === 'function') {
+      createImageBitmap(out).then((bm) => { PREP.set(key, bm); bgKey = ''; }).catch(() => {});
+    } else {
+      const cv = document.createElement('canvas'); cv.width = dw; cv.height = dh;
+      cv.getContext('2d').putImageData(out, 0, 0); PREP.set(key, cv);
+      return cv;
+    }
+  } catch { /* drawn the ordinary way */ }
+  return null;
+}
+// Draws picture n over the box (x, y, w, h) in the target's current units. Where the box lands on
+// the screen without a turn or slant, the picture is made at exactly that many device pixels and
+// set on whole pixels; otherwise the browser draws it as usual.
+function blit(c, n, x, y, w, h, fx = 1) {
+  const img = ART[n];
+  const m = c.getTransform && typeof ImageData !== 'undefined' && !(typeof window !== 'undefined' && window.__noblit) ? c.getTransform() : null;
+  if (m && Math.abs(m.b) < 1e-6 && Math.abs(m.c) < 1e-6 && (fx === 1 || fx === -1)) {
+    const ax = Math.abs(m.a), ay = Math.abs(m.d);
+    const dw = Math.max(1, Math.round(w * ax)), dh = Math.max(1, Math.round(h * ay));
+    if (dw < img.naturalWidth && dh < img.naturalHeight && dw <= 1024) {
+      const bm = prepared(n, dw, dh);
+      if (bm) {
+        const x0 = m.a * x + m.e, x1 = m.a * (x + w) + m.e, y0 = m.d * y + m.f, y1 = m.d * (y + h) + m.f;
+        const L = Math.round(Math.min(x0, x1)), T = Math.round(Math.min(y0, y1));
+        c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+        if (fx === -1) { c.translate(L + dw, T); c.scale(-1, 1); c.drawImage(bm, 0, 0); } else c.drawImage(bm, L, T);
+        c.restore();
+        return;
+      }
+    }
+  }
+  const sm = mip(n, img, w * (m ? Math.abs(m.a) : dpr * scale));
+  if (fx !== 1) { c.save(); c.translate(x + w / 2, 0); c.scale(fx, 1); c.drawImage(sm, -w / 2, y, w, h); c.restore(); }
+  else c.drawImage(sm, x, y, w, h);
+}
 const MIPS = new Map();
 function mip(n, img, px) {
   const nw = img.naturalWidth || img.width;
@@ -2191,11 +2319,10 @@ function mip(n, img, px) {
 }
 function sprite(n, x, y, w, flip = false) {
   if (!ready(n)) return false;
-  const img0 = ART[n], img = mip(n, img0, w * dpr * scale);
+  const img0 = ART[n];
   const h = w * img0.naturalHeight / img0.naturalWidth;
   const fx = typeof flip === 'number' ? flip : flip ? -1 : 1;
-  if (fx !== 1) { ctx.save(); ctx.translate(x, 0); ctx.scale(fx, 1); ctx.drawImage(img, -w / 2, y - h, w, h); ctx.restore(); }
-  else ctx.drawImage(img, x - w / 2, y - h, w, h); // x is the centre, y the feet
+  blit(ctx, n, x - w / 2, y - h, w, h, fx); // x is the centre, y the feet
   return true;
 }
 
@@ -2225,6 +2352,7 @@ function drawBackground() {
   const want = [S.road.length, S.season, S.wave, S.phase === 'road', vw, vh, dpr, scale, offX, offY, turned, [...S.spots].join(';')].join('|');
   if (want === bgKey && bg) return;
   bgKey = want;
+  prepBudget = 1e9; // the ground is drawn once and kept, so every picture on it is made exactly
   bg = bg || document.createElement('canvas');
   bg.width = canvas.width; bg.height = canvas.height;
   const g = bg.getContext('2d');
@@ -2237,9 +2365,13 @@ function drawBackground() {
     if (!ready(name)) return false;
     // One pattern fill, not a grid of separate pictures: separate pictures leave a hairline seam
     // where their soft edges meet (Eric saw thin grid lines between towers, 20 Dec).
-    const img = ART[name], pat = target.createPattern(img, 'repeat');
+    // The tile is made at the exact device pixels one tile covers, so the pattern is laid one tile
+    // pixel to one screen pixel and the browser never shrinks it.
+    const img = ART[name], px = Math.round(size * scale * dpr);
+    const src = px < img.naturalWidth ? prepared(name, px, px) || img : img, sw = src === img ? img.naturalWidth : px;
+    const pat = target.createPattern(src, 'repeat');
     if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') {
-      pat.setTransform(new DOMMatrix().scale(size / img.naturalWidth));
+      pat.setTransform(new DOMMatrix().scale(size / sw));
       target.save(); target.fillStyle = pat; target.fillRect(X0, Y0, X1 - X0, Y1 - Y0); target.restore();
       return true;
     }
@@ -2307,7 +2439,7 @@ function drawBackground() {
     if (!ready(n)) continue;
     const img = ART[n];
     const h = w * img.naturalHeight / img.naturalWidth;
-    upright(x, y, () => g.drawImage(img, x - w / 2, y - h, w, h), g);
+    upright(x, y, () => blit(g, n, x - w / 2, y - h, w, h), g);
   }
   shakeNow = saved;
 }
@@ -2403,8 +2535,12 @@ function drawRoad(g) {
     // Eric's painted road (sheet 12), straightened into a strip whose ruts run its length (kit
     // tools/strip.py), and laid along each straight stretch like boards end to end (Eric, 20 Dec: the
     // square tiles looked stretched). The corners are filled from the same strip.
-    const k = ROAD_W / tile.naturalHeight;
-    const along = (ax, ay, deg, rep) => { const pat = g.createPattern(tile, rep); pat.setTransform(new DOMMatrix().translate(ax, ay).rotate(deg).translate(0, -ROAD_W / 2).scale(k)); return pat; };
+    // The strip is made at the exact device pixels of the road's width, so it is laid without the
+    // browser shrinking it (that's what made the field soft on Eric's iPhone).
+    const rh = Math.round(ROAD_W * scale * dpr), rw = Math.round(tile.naturalWidth * rh / tile.naturalHeight);
+    const strip = rh < tile.naturalHeight ? prepared(ground, rw, rh) : null;
+    const k = ROAD_W / (strip ? rh : tile.naturalHeight);
+    const along = (ax, ay, deg, rep) => { const pat = g.createPattern(strip || tile, rep); pat.setTransform(new DOMMatrix().translate(ax, ay).rotate(deg).translate(0, -ROAD_W / 2).scale(k)); return pat; };
     const runs = [];
     for (let i = 1; i < pts.length; i++) {
       const deg = Math.round((Math.atan2(pts[i][1] - pts[i - 1][1], pts[i][0] - pts[i - 1][0]) * 180) / Math.PI);
@@ -3398,6 +3534,7 @@ function drawBossBar() {
 }
 
 function render() {
+  prepBudget = 16;
   tickCameoCard();
   if (!tipBox.hidden && (render.tipN = ((render.tipN || 0) + 1) % 15) === 0) placeTip();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
