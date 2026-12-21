@@ -681,7 +681,7 @@ function renderPop() {
         el('p', { class: 'otitle', text: TOWERS[pick].name }),
         el('p', { class: 'oblurb', text: TOWERS[pick].blurb + '.' }),
         statBars(pick, null, stats({ kind: pick, level: 1 }, S)),
-        ...combosAt(S, c, r, pick).map((cb) => el('p', { class: 'ocombo', text: `Combo here: ${cb.name}. ${cb.blurb}.` })),
+        ...combosAt(S, c, r, pick).map((cb) => el('p', { class: 'ocombo' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('span', { text: `Combo here: ${cb.name}. ${cb.blurb}.` })])),
         el('p', { class: 'ohint' + (ok ? ' go' : ' short'), text: ok ? 'Tap it again to build.' : `You need ${towerCost(S, pick) - S.crowns} more crowns.` }),
       );
     } else {
@@ -739,7 +739,7 @@ function renderPop() {
       nextUp ? statBars(t.kind, stats(t, S), nextUp) : statBars(t.kind, null, stats(t, S)),
       ...(hasAbility(t) ? [el('p', { class: 'oability' }, [el('b', { text: ABILITIES[t.kind].name + ': ' }), el('span', { text: ABILITIES[t.kind].blurb + '.' })])] : t.level === 2 && ABILITIES[t.kind] ? [el('p', { class: 'oability later', text: `At master level it learns ${ABILITIES[t.kind].name}.` })] : []),
       ...(!master && ups.length && ups[0].mastery ? [el('p', { class: 'oability' }, [el('b', { text: 'Mastery, the last upgrade (the crown and laurel button): ' }), el('span', { text: MASTERY.blurb + '.' })])] : []),
-      ...combosOf(S, t).map((cb) => el('p', { class: 'ocombo', text: `Combo: ${cb.name}. ${cb.blurb}.` })),
+      ...combosOf(S, t).map((cb) => el('p', { class: 'ocombo' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('span', { text: `${cb.name}. ${cb.blurb}.` })])),
       ...(!PASSIVE[t.kind] ? [el('p', { class: 'tally', text: `This year: turned back ${t.kills || 0}, ${Math.round(t.dealt || 0)} harm done` })] : []),
       ...(armed ? [el('p', { class: 'ohint short', text: `Tap ✕ again to demolish it for ${pullDownRefund(t, S)} crowns.` })]
         : !ups.length && t.level === 2 && TOWERS[t.kind].masters ? [el('p', { class: 'ohint', text: 'A master path opens for it from Goldturn on.' })]
@@ -2271,7 +2271,7 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   'tw-watch3a', 'tw-watch3b', 'tw-signal3a', 'tw-signal3b', 'tw-ballista3a', 'tw-ballista3b', 'tw-forge3a', 'tw-forge3b', 'tw-cairn3a', 'tw-cairn3b', 'tw-lamp3a', 'tw-lamp3b', 'tw-garrison', 'tw-garrison2', 'tw-garrison3a', 'tw-garrison3b',
   'ui-ring-gold', 'fg-erwin', 'fg-erwin-act', 'fg-erwin-walk', 'fg-gideon', 'fg-gideon-act', 'fg-simonus', 'fg-simonus-act', 'fg-pike', 'fg-pike-act', 'fg-fox', 'fg-fox-act', 'fg-eryss', 'fg-eryss-act', 'fg-hound', 'fg-mender', 'fg-ironclad',
   'fg-processed', 'fg-soldier', 'fg-deserter', 'fg-auger', 'fg-greatauger', 'fg-golem', 'fg-breck', 'fg-dreid', 'fg-vile', 'fg-militia',
-  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gdx-spring', 'gdx-summer', 'gdx-autumn', 'gdx-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss', 'ic-f-chest', 'ic-crown']) {
+  'pt-breck', 'pt-greatauger', 'pt-dreid', 'pt-vile', 'ic-sk-broadside', 'ui-upmark', 'ui-pennant', 'fx-snow', 'fx-wardring', 'fg-gideon-walk', 'fg-simonus-walk', 'gdx-spring', 'gdx-summer', 'gdx-autumn', 'gdx-winter', 'fx-puff', 'fx-wisp', 'fx-flame', 'fx-sparks', 'fx-fireburst', 'fx-chips', 'fx-feathers', 'fx-ghost', 'fx-tuft', 'fx-tuft-dry', 'fx-pebbles', 'fx-frost', 'fx-stun', 'fx-heal', 'fx-arrow', 'fx-bolt', 'pt-erwin', 'pt-gideon', 'pt-simonus', 'pt-pike', 'pt-fox', 'pt-eryss', 'ic-f-chest', 'ic-crown', 'fx-crow', 'fx-crow-fly', 'fx-strongbox', 'fx-mound', 'fx-burst', 'fx-ward', 'fx-ward-crack', 'fx-loot', 'fx-warcry', 'ui-tapring', 'ui-combo', 'cb-burning', 'cb-marked', 'cb-chant', 'cb-tempered', 'cb-spotters']) {
   if (typeof Image === 'undefined') break;
   const img = new Image();
   img.onload = () => { bgKey = ''; }; // redraw the ground once its pictures arrive
@@ -3671,9 +3671,14 @@ function drawFinds() {
       ctx.beginPath(); ctx.arc(f.x, f.y, 15, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
       ctx.fillStyle = `rgba(255,210,110,${0.18 + 0.1 * Math.sin(S.time * 6)})`;
       ctx.beginPath(); ctx.arc(f.x, f.y, 14, 0, Math.PI * 2); ctx.fill();
-      if (f.kind === 'chest') fxArt('ic-f-chest', f.x, f.y - 2 + bob, 22);
+      if (f.kind === 'chest') { if (!fxArt('fx-strongbox', f.x, f.y - 2 + bob * 0.3, 30)) fxArt('ic-f-chest', f.x, f.y - 2 + bob, 22); }
       else if (f.kind === 'spark') { fxArt('fx-wisp', f.x, f.y - 2 + bob, 22); fxArt('fx-flame', f.x, f.y - 4 + bob, 12); }
-      else fxArt('fx-feathers', f.x, f.y - 2 + bob, 24, 1, Math.sin(S.time * 3) * 0.2);
+      else {
+        // The crow flies in for its first half second, then stands on its tuft.
+        const age = S.time - f.born;
+        if (age < 0.6 && ready('fx-crow-fly')) fxArt('fx-crow-fly', f.x + (0.6 - age) * 40, f.y - 4 - (0.6 - age) * 30, 26, 1, 0, -1);
+        else if (!fxArt('fx-crow', f.x, f.y - 4, 30, 1, 0, -1)) fxArt('fx-feathers', f.x, f.y - 2 + bob, 24);
+      }
       ctx.restore();
     });
   }
@@ -3685,22 +3690,30 @@ function drawBossMoves() {
     upright(e.x, e.y, () => {
       const p = 0.5 + 0.5 * Math.sin(S.time * 8);
       ctx.save();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = `rgba(255,236,170,${0.55 + 0.4 * p})`;
-      ctx.beginPath(); ctx.arc(e.x, e.y - 8, 26 + 4 * p, 0, Math.PI * 2); ctx.stroke();
-      if (e.dash > 0) { fxArt('ic-crown', e.x + 12, e.y - 34 + Math.sin(S.time * 14) * 2, 16); }
-      if (e.under > 0) {
+      if (!fxArt('ui-tapring', e.x, e.y - 8, 56 + 8 * p, 0.6 + 0.4 * p, S.time * 0.6)) {
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = `rgba(255,236,170,${0.55 + 0.4 * p})`;
+        ctx.beginPath(); ctx.arc(e.x, e.y - 8, 26 + 4 * p, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (e.dash > 0 && !fxArt('fx-loot', e.x + 14, e.y - 32 + Math.sin(S.time * 14) * 2, 18)) fxArt('ic-crown', e.x + 12, e.y - 34 + Math.sin(S.time * 14) * 2, 16);
+      if (e.under > 0 && !fxArt('fx-mound', e.x, e.y + 2, 40 + 3 * Math.sin(S.time * 12))) {
         ctx.fillStyle = 'rgba(92,64,38,0.95)';
         ctx.beginPath(); ctx.ellipse(e.x, e.y + 4, 16, 8, 0, Math.PI, 0); ctx.fill();
         fxArt('fx-pebbles', e.x, e.y + 2, 30, 0.9, S.time * 2);
       }
-      if (e.shield > 0 && e.shieldMax) {
+      if (e.shield > 0 && e.shieldMax && ready('fx-ward')) {
+        const k = e.shield / e.shieldMax;
+        fxArt(k < 0.4 ? 'fx-ward-crack' : 'fx-ward', e.x, e.y - 2, 54, 0.55 + 0.45 * k);
+      } else if (e.shield > 0 && e.shieldMax) {
         ctx.strokeStyle = 'rgba(170,190,215,0.95)'; ctx.lineWidth = 4;
         const k = e.shield / e.shieldMax;
         ctx.beginPath(); ctx.arc(e.x, e.y - 8, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
         ctx.fillStyle = 'rgba(150,170,200,0.22)'; ctx.beginPath(); ctx.arc(e.x, e.y - 8, 20, 0, Math.PI * 2); ctx.fill();
       }
-      if (e.cry > 0) {
+      if (e.cry > 0 && ready('fx-warcry')) {
+        const k = 1 - e.cry / 1.8;
+        fxArt('fx-warcry', e.x, e.y - 4, 40 + 220 * k, 0.5 + 0.5 * k);
+      } else if (e.cry > 0) {
         const k = 1 - e.cry / 1.8;
         ctx.strokeStyle = `rgba(220,70,40,${0.5 + 0.4 * k})`; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(e.x, e.y - 8, 20 + 110 * k, 0, Math.PI * 2); ctx.stroke();
@@ -3716,7 +3729,7 @@ function drawCombos() {
   ctx.save();
   ctx.setLineDash([3, 4]);
   ctx.lineWidth = 1.5;
-  const seen = new Set();
+  const seen = new Set(), mids = [];
   for (const t of S.towers) for (const cb of combosOf(S, t)) {
     const k = [S.towers.indexOf(t), S.towers.indexOf(cb.mate)].sort().join('-') + cb.id;
     if (seen.has(k)) continue; seen.add(k);
@@ -3725,8 +3738,11 @@ function drawCombos() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     setWorld();
+    mids.push([(t.x + cb.mate.x) / 2, (t.y + cb.mate.y) / 2 - 6, cb.id]);
   }
   ctx.restore();
+  // A small gold token of two linked rings halfway along each link (sheet 16).
+  for (const [mx, my] of mids) upright(mx, my, () => fxArt('ui-combo', mx, my, 11, 0.9));
 }
 // A new combo lights up: say so once, over the pair.
 let comboSeen = null;
@@ -3892,6 +3908,7 @@ function render() {
 
   for (const f of S.fx) {
     const k = f.t / 0.6;
+    if (f.type === 'burst') { const kb = Math.min(1, f.t / 0.7); upright(f.x, f.y, () => fxArt('fx-burst', f.x, f.y - 6, 40 + 30 * kb, 1 - kb * kb)); continue; }
     if (f.type === 'ring' && f.smoke && ready('fx-puff')) {
       for (let i = 0; i < 7; i++) { const a2 = i * 0.9, r = f.r * (0.25 + 0.6 * k) * (0.6 + (i % 3) * 0.2); fxArt('fx-puff', f.x + Math.cos(a2) * r, f.y + Math.sin(a2) * r * 0.6, 18 + 22 * k, 0.85 * (1 - k)); }
     } else if (f.type === 'ring' && f.mend && fxArt('fx-heal', f.x, f.y - 8, 26 + 20 * k, 1 - k)) {

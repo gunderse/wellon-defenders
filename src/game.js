@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.49.0';
+export const VERSION = '0.49.1';
 export const W = 360;
 export const H = 640;
 
@@ -588,7 +588,7 @@ export const START = { crowns: 120, embers: 10, roadCrowns: 60 };
 export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
-  // v0.49.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
+  // v0.49.1: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
   steady: { name: 'Steady', hp: 1.15, hpBy: [1.2, 1.1, 1.15, 1.02], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
   hard: { name: 'Hard', hp: 1.3, hpBy: [1.3, 1.15, 1.22, 1.3], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
@@ -1410,7 +1410,7 @@ function bossMoves(S, e, dt) {
   const mv = BOSS_MOVES[e.type];
   if (!mv || e.dead) return;
   if (e.dash > 0) { e.dash -= dt; if (e.dash <= 0) { e.dash = 0; if (e.loot) { S.texts.push({ x: e.x, y: e.y - 30, text: 'Got away with ' + e.loot, t: 0, stolen: true }); e.loot = 0; } } }
-  if (e.under > 0) { e.under -= dt; if (e.under <= 0) { e.under = 0; S.fx.push({ type: 'ring', x: e.x, y: e.y, r: 28, t: 0 }); S.events.push({ type: 'emerge' }); } }
+  if (e.under > 0) { e.under -= dt; if (e.under <= 0) { e.under = 0; S.fx.push({ type: 'burst', x: e.x, y: e.y, t: 0, life: 0.7 }); S.events.push({ type: 'emerge' }); } }
   if (e.shield > 0 && S.time > (e.shieldUntil || 0)) { e.shield = 0; e.shieldMax = 0; }
   if (e.cry > 0) {
     e.cry -= dt;
@@ -1455,7 +1455,7 @@ export function tapBoss(S, x, y) {
     }
     if (e.under > 0) {
       e.under = 0; e.stun = Math.max(e.stun, 2); e.dug = S.time + 4;
-      S.fx.push({ type: 'ring', x: e.x, y: e.y, r: 34, t: 0 });
+      S.fx.push({ type: 'burst', x: e.x, y: e.y, t: 0, life: 0.7 });
       S.texts.push({ x: e.x, y: e.y - 34, text: 'Dug up!', t: 0, big: true });
       S.events.push({ type: 'answered' }); return 'The Auger is dug up';
     }

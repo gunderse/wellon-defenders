@@ -1782,3 +1782,5 @@ body:not(.wide) #foe { top: auto; bottom: calc(env(safe-area-inset-bottom) + 46p
 body:not(.wide) #cameocard { top: auto; bottom: calc(env(safe-area-inset-bottom) + 40px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 20px); padding: 6px 12px 6px 6px; }
 body:not(.wide) #cameocard .ccpic { width: 72px; height: 72px; }
 body:not(.wide) #cameocard .ccname { font-size: 18px; }
+#pop .rcard .ocombo { display: flex; align-items: center; gap: 8px; }
+#pop .rcard .ocombo img { flex: none; width: 30px; height: 30px; object-fit: contain; }

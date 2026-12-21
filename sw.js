@@ -1,5 +1,5 @@
 // Keeps the game playable offline. Bump CACHE when shipping new files.
-const CACHE = 'defend-the-realm-v0.49.0';
+const CACHE = 'defend-the-realm-v0.49.1';
 const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
   './art/dtr-gate.webp',
   './art/fg-erwin.webp',
@@ -48,6 +48,22 @@ const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game
 
   './art/fx-arrow.webp',
   './art/fx-bolt.webp',
+  './art/fx-crow.webp',
+  './art/fx-crow-fly.webp',
+  './art/fx-strongbox.webp',
+  './art/fx-mound.webp',
+  './art/fx-burst.webp',
+  './art/fx-ward.webp',
+  './art/fx-ward-crack.webp',
+  './art/fx-loot.webp',
+  './art/fx-warcry.webp',
+  './art/ui-tapring.webp',
+  './art/ui-combo.webp',
+  './art/cb-burning.webp',
+  './art/cb-marked.webp',
+  './art/cb-chant.webp',
+  './art/cb-tempered.webp',
+  './art/cb-spotters.webp',
   './art/fx-chips.webp',
   './art/fx-feathers.webp',
   './art/fx-fireburst.webp',
