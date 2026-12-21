@@ -399,6 +399,8 @@ function resize() {
   canvas.height = Math.round(vh * dpr);
   canvas.style.width = vw + 'px';
   canvas.style.height = vh + 'px';
+  // Safari can keep a stale low-resolution layer for the canvas; hiding and showing it once rebuilds it.
+  canvas.style.display = 'none'; void canvas.offsetHeight; canvas.style.display = 'block';
 }
 window.addEventListener('resize', resize);
 if (window.visualViewport && window.visualViewport.addEventListener) window.visualViewport.addEventListener('resize', () => { const z = window.visualViewport.scale || 1; if (Math.abs(z - (window.__lastVvz || 1)) > 0.01) { window.__lastVvz = z; resize(); } });

@@ -5,7 +5,10 @@
 :root { --bg:#2a1b12; --ink:#f5ecd6; --muted:#c6b28a; --bone:#f5ecd6; --pine:#56803d; --ember:#f0b43c; --line:#5b4532; --card:#3b2719; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: Nunito, system-ui, sans-serif; font-weight: 700; overflow: hidden; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
-#game { position: fixed; inset: 0; z-index: 0; touch-action: none; display: block; }
+#game { position: fixed; inset: 0; z-index: 0; touch-action: none; display: block; image-rendering: pixelated; }
+/* v0.48.3: Safari on iPhone keeps a canvas layer at 1x unless told the canvas is pixel art
+   (WebKit bugs 241450 and 247251), which blurred the whole field. The canvas is drawn at
+   exact device pixels, so pixelated changes nothing anywhere else. */
 /* Dark bands behind the top bar and the bottom sheet, so their text never sits on bright grass or snow. Heights come from the layout code. */
 body::before, body::after { content: ""; position: fixed; left: 0; right: 0; z-index: 1; pointer-events: none; }
 body::before { top: 0; height: var(--top-band, 96px); background: linear-gradient(rgba(26,18,12,.86) 55%, rgba(26,18,12,0)); }
