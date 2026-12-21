@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.48.3';
+export const VERSION = '0.48.4';
 export const W = 360;
 export const H = 640;
 

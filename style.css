@@ -1734,10 +1734,28 @@ html, body, canvas, button, #ctl, #spells, #pop, #overlay { touch-action: manipu
 #ctl .spdgrp #slower:disabled, #ctl .spdgrp #faster:disabled { opacity: .45; filter: grayscale(.6); }
 #ctl .spdgrp #speed { width: 46px; height: 46px; }
 /* v0.48: the loading screen before the title */
-#boot { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: radial-gradient(ellipse at 50% 40%, #3a2a1a, #120c07 75%); color: #f3e3bf; transition: opacity .4s; }
+/* v0.48.4 loading screen: the title painting drifting slowly under a dark shade, embers rising,
+   and a framed plate with the name, a gold bar with a flame at its tip and a changing line. */
+#boot { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; overflow: hidden; background: #120c07; color: #f3e3bf; transition: opacity .5s; }
 #boot.out { opacity: 0; pointer-events: none; }
-#boot .bkick { margin: 0; font: 400 15px Fell, Georgia, serif; letter-spacing: .3em; text-transform: uppercase; color: #d9b46a; }
-#boot h1 { margin: 0 0 8px; font: 400 clamp(34px, 9vw, 60px)/1 Fell, Georgia, serif; color: #f6dfa4; text-shadow: 0 2px 10px rgba(0,0,0,.6); }
-#boot .bbar { width: min(280px, 70vw); height: 10px; border-radius: 6px; background: rgba(0,0,0,.5); box-shadow: 0 0 0 2px #8a6a2e; overflow: hidden; }
-#boot .bbar span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #b07a24, #f2cf6e); transition: width .15s; }
-#boot .bnote { margin: 4px 0 0; font: italic 400 14px Georgia, serif; color: #c9b48a; }
+#boot .bpaint { position: absolute; inset: -4%; background: center 40% / cover no-repeat; animation: bdrift 16s ease-out forwards; }
+@keyframes bdrift { from { transform: scale(1.12); } to { transform: scale(1); } }
+#boot .bshade { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 46%, rgba(18,12,7,.12), rgba(18,12,7,.7) 75%), linear-gradient(rgba(18,12,7,.3), rgba(18,12,7,0) 35%, rgba(18,12,7,.5)); }
+#boot .embers { z-index: 1; }
+#boot .bplate { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; width: min(420px, 86vw); padding: 22px 26px 18px; border: 18px solid transparent; border-image: url(art/ui-panel.webp) 70 fill / 18px / 0 stretch; filter: drop-shadow(0 14px 24px rgba(0,0,0,.7)); animation: bplatein .7s cubic-bezier(.2,.8,.3,1) both; }
+@keyframes bplatein { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+#boot .bkick { margin: 0; font: 400 14px Fell, Georgia, serif; letter-spacing: .32em; text-transform: uppercase; color: #d9b46a; }
+#boot h1 { margin: 6px 0 0; font: 400 clamp(34px, 9vw, 54px)/1 Fell, Georgia, serif; white-space: nowrap; background: linear-gradient(#fff6dc, #f1cd7c 55%, #c48a32); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 4px rgba(0,0,0,.8)); }
+#boot .brule { display: block; width: 78%; height: 14px; margin: 10px 0 14px; background: radial-gradient(circle, #f0c060 0 3px, transparent 4px) center / 14px 14px no-repeat, linear-gradient(90deg, transparent, #e0b04a 30%, #e0b04a 70%, transparent) center / 100% 1px no-repeat; }
+#boot .bbar { position: relative; width: 100%; height: 14px; border-radius: 8px; background: linear-gradient(#0c0805, #2a1c10); box-shadow: inset 0 2px 3px rgba(0,0,0,.8), 0 0 0 2px #8a6a2e, 0 0 0 3px #3a2814; }
+#boot .bbar > span { position: relative; display: block; height: 100%; width: 0; border-radius: 8px; background: linear-gradient(#ffe39a, #e8a63a 55%, #a8661c); box-shadow: 0 0 12px rgba(255,170,60,.6); transition: width .2s; overflow: visible; }
+#boot .bbar > span::after { content: ""; position: absolute; inset: 0; border-radius: 8px; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%) 0 0 / 200% 100%; animation: bshine 1.6s linear infinite; }
+@keyframes bshine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+#boot .bflame { position: absolute; right: -11px; top: -20px; width: 24px; height: 30px; object-fit: contain; animation: bflick .35s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes bflick { from { transform: scale(.92, .95) rotate(-3deg); } to { transform: scale(1.06, 1.08) rotate(3deg); } }
+#boot .bfoot { display: flex; justify-content: space-between; align-items: baseline; width: 100%; margin-top: 10px; gap: 12px; }
+#boot .bnote { margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: italic 400 15px Fell, Georgia, serif; color: #e6d2a6; }
+#boot .bnote.bswap { animation: bswap .5s ease-out; }
+@keyframes bswap { from { opacity: 0; transform: translateY(4px); } }
+#boot .bpct { flex: none; min-width: 3.2em; text-align: right; font: 400 15px Lilita, Nunito, sans-serif; color: #f2cf6e; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { #boot .bpaint, #boot .bflame, #boot .bbar > span::after { animation: none; } }

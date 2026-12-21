@@ -395,8 +395,10 @@ function resize() {
     rootStyle.setProperty('--bottom-band', bottomRoom + 'px');
     rootStyle.setProperty('--tip-top', topRoom + 'px');
   }
-  canvas.width = Math.round(vw * dpr);
-  canvas.height = Math.round(vh * dpr);
+  const nw = Math.round(vw * dpr), nh = Math.round(vh * dpr);
+  if ((nw !== canvas.width || nh !== canvas.height) && typeof clearPrep === 'function' && PREP_READY) clearPrep();
+  canvas.width = nw;
+  canvas.height = nh;
   canvas.style.width = vw + 'px';
   canvas.style.height = vh + 'px';
   // Safari can keep a stale low-resolution layer for the canvas; hiding and showing it once rebuilds it.
@@ -2151,21 +2153,45 @@ function showTitle() {
 // loading screen shows only if loading takes more than a moment, and never holds the game more
 // than 12 seconds. After the title, the first songs and the voices follow quietly in the background.
 async function bootLoad() {
+  // The fonts come first (index.html asks for them before anything else), so every word on the
+  // loading screen and the title is drawn in its own letters from the start.
+  const fontsIn = (async () => {
+    try {
+      if (!document.fonts || !document.fonts.load) return;
+      await Promise.race([Promise.all(['400 40px Fell', '400 20px Lilita', '700 16px Nunito', '800 16px Nunito'].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 1500))]);
+    } catch { /* fonts are nice, not needed */ }
+  })();
   let list = [];
-  try { const t = await (await fetch('sw.js', { cache: 'no-cache' })).text(); list = [...t.matchAll(/'\.\/(art\/[^']+\.(?:webp|svg|png))'/g)].map((m) => m[1]); } catch { return; }
-  if (!list.length) return;
+  try { const t = await (await fetch('sw.js', { cache: 'no-cache' })).text(); list = [...t.matchAll(/'\.\/(art\/[^']+\.(?:webp|svg|png))'/g)].map((m) => m[1]); } catch { await fontsIn; return; }
+  if (!list.length) { await fontsIn; return; }
+  // The painting goes first too, so the loading screen opens on it rather than on a blank.
+  const paint = (typeof matchMedia === 'function' && matchMedia('(max-width: 700px)').matches) ? 'art/title-sm.webp' : 'art/title.webp';
+  const sayings = ['Lighting the hearth', 'Mending the palisade', 'Fletching the arrows', 'Mustering the militia', 'Counting the crowns', 'Sending word to the heroes', 'Watching the road'];
+  const note = el('p', { class: 'bnote', text: sayings[0] + '…' });
+  const pct = el('span', { class: 'bpct', text: '0%' });
   const box = el('div', { id: 'boot' }, [
-    el('p', { class: 'bkick', text: 'A tale from Wellon' }),
-    el('h1', { text: 'Defend the Realm' }),
-    el('div', { class: 'bbar' }, [el('span')]),
-    el('p', { class: 'bnote', text: 'Gathering the Far Reach' }),
+    el('div', { class: 'bpaint', style: `background-image:url(${paint})` }),
+    el('div', { class: 'bshade' }),
+    embers(),
+    el('div', { class: 'bplate' }, [
+      el('p', { class: 'bkick', text: 'A Tale from Wellon' }),
+      el('h1', { text: 'Defend the Realm' }),
+      el('span', { class: 'brule', 'aria-hidden': 'true' }),
+      el('div', { class: 'bbar' }, [el('span', {}, [el('img', { class: 'bflame', src: 'art/fx-flame.webp', alt: '' })])]),
+      el('div', { class: 'bfoot' }, [note, pct]),
+    ]),
   ]);
-  const shown = setTimeout(() => document.body.append(box), 150);
+  let said = 0;
+  const sayTimer = setInterval(() => { said = (said + 1) % sayings.length; note.textContent = sayings[said] + '…'; note.classList.remove('bswap'); void note.offsetWidth; note.classList.add('bswap'); }, 1800);
+  await Promise.race([fontsIn, new Promise((r) => setTimeout(r, 400))]);
+  await Promise.race([new Promise((r) => { const im = new Image(); im.onload = im.onerror = r; im.src = paint; }), new Promise((r) => setTimeout(r, 300))]);
+  let shownAt = 0;
+  const shown = setTimeout(() => { document.body.append(box); shownAt = Date.now(); }, 120);
   let done = 0;
   const bar = box.querySelector('.bbar span');
   const one = (src) => new Promise((res) => {
     const im = new Image();
-    const fin = () => { done++; if (bar) bar.style.width = `${Math.round((100 * done) / list.length)}%`; res(); };
+    const fin = () => { done++; const v = Math.round((100 * done) / list.length); if (bar) bar.style.width = `${v}%`; pct.textContent = `${v}%`; res(); };
     im.onload = () => { (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(fin); };
     im.onerror = fin;
     im.src = src;
@@ -2173,8 +2199,11 @@ async function bootLoad() {
   const queue = [...list];
   const worker = async () => { while (queue.length) await one(queue.shift()); };
   await Promise.race([Promise.all(Array.from({ length: 8 }, worker)), new Promise((r) => setTimeout(r, 12000))]);
-  try { if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]); } catch { /* fonts are nice, not needed */ }
+  await fontsIn;
   clearTimeout(shown);
+  // Once it has appeared, it stays long enough to be seen rather than flashing past.
+  if (shownAt) await new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - shownAt))));
+  clearInterval(sayTimer);
   if (box.parentNode) { box.classList.add('out'); setTimeout(() => box.remove(), 450); }
   bgKey = ''; // the ground is drawn again with every picture in hand
   // In the background, one at a time: the calm song, the first wave's song, then every voice line.
@@ -2184,7 +2213,11 @@ async function bootLoad() {
   }, 3000);
 }
 const canBoot = typeof window !== 'undefined' && window.location && /^https?:$/.test(window.location.protocol || '') && typeof fetch === 'function' && typeof Image !== 'undefined' && typeof document !== 'undefined' && document.body && typeof document.body.append === 'function';
-if (canBoot) bootLoad().catch(() => {}).finally(showTitle); else showTitle();
+function firstScreen() {
+  const snap = wasLive() ? savedRun() : null;
+  if (snap) carryOn(snap); else showTitle();
+}
+if (canBoot) bootLoad().catch(() => {}).finally(firstScreen); else firstScreen();
 
 // ---------- drawing ----------
 
@@ -2208,9 +2241,14 @@ for (const n of ['gr-spring', 'gr-ash', 'hs-road', 'hs-plot1', 'hs-pine', 'hs-pi
   // The same picture decoded again straight from its file, at full size, for the exact-pixel copies
   // below. Safari on iPhone may keep a picture decoded at a smaller size once it has been drawn
   // small, and every later copy made from it is then soft; a bitmap made from the file never is.
-  if (typeof fetch === 'function' && typeof createImageBitmap === 'function') {
-    fetch(img.src).then((r) => r.blob()).then((b) => createImageBitmap(b)).then((bm) => { SRCBM[n] = bm; bgKey = ''; }).catch(() => {});
-  }
+  // Fetched only when a picture is first drawn the exact way (see wantSource), to keep memory low:
+  // Safari on iPhone reloads the page when it runs short, as when the phone turns (Eric, 21 Dec).
+}
+const SRCWANT = new Set();
+function wantSource(n) {
+  if (SRCWANT.has(n) || typeof fetch !== 'function' || typeof createImageBitmap !== 'function' || !ART[n]) return;
+  SRCWANT.add(n);
+  fetch(ART[n].src).then((r) => r.blob()).then((b) => createImageBitmap(b)).then((bm) => { SRCBM[n] = bm; bgKey = ''; }).catch(() => {});
 }
 const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
 // Pictures much bigger than the size they're drawn at come out soft or grainy, mostly on
@@ -2220,6 +2258,7 @@ const ready = (n) => ART[n] && ART[n].complete && ART[n].naturalWidth > 0;
 // picture. Each one is resampled here, once, to the exact device pixels it covers (an area average,
 // which keeps detail without the softening Safari adds when it scales), then copied pixel for pixel.
 const PREP = new Map(), SRCPX = new Map();
+var PREP_READY = true; // resize() runs once before this point, when there is nothing to clear
 let prepBudget = 16, blitN = [0, 0]; // exact-pixel draws and ordinary draws in the last frame // new sizes made per frame at most, so a pulsing picture can't stall a frame
 function srcPixels(n) {
   let p = SRCPX.get(n);
@@ -2231,6 +2270,10 @@ function srcPixels(n) {
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
   p = { w, h, d: g.getImageData(0, 0, w, h).data };
   SRCPX.set(n, p);
+  c.width = c.height = 0;
+  // Its pixels are kept; the bitmap itself is let go, so each picture is held once, not twice.
+  try { bmp.close && bmp.close(); } catch { /* fine */ }
+  SRCBM[n] = true;
   return p;
 }
 // Weights of source cells covering each destination cell along one axis.
@@ -2260,21 +2303,29 @@ function resampleTo(src, dw, dh) {
   } }
   return out;
 }
+function dropPrep(key) {
+  const b = PREP.get(key);
+  PREP.delete(key);
+  try { if (b && b.close) b.close(); } catch { /* fine */ }
+}
+// When the screen changes size (the phone turns), every exact copy is for the old size: let them all go.
+function clearPrep() { for (const k of [...PREP.keys()]) dropPrep(k); }
 function prepared(n, dw, dh) {
   const key = n + '@' + dw + 'x' + dh;
   let c = PREP.get(key);
   if (c !== undefined) return c;
-  if (prepBudget <= 0 || !SRCBM[n]) return null;
+  if (!SRCBM[n]) { wantSource(n); return null; }
+  if (prepBudget <= 0) return null;
   prepBudget--;
   // The result becomes an ImageBitmap, which the browser keeps ready on the graphics side; a canvas
   // filled from pixel data would be copied up again on every frame. Until it's ready the picture is
   // drawn the ordinary way, and the ground is redrawn once it arrives.
   PREP.set(key, null);
-  if (PREP.size > 700) PREP.delete(PREP.keys().next().value);
+  while (PREP.size > 260) dropPrep(PREP.keys().next().value);
   try {
     const out = resampleTo(srcPixels(n), dw, dh);
     if (typeof createImageBitmap === 'function') {
-      createImageBitmap(out).then((bm) => { PREP.set(key, bm); bgKey = ''; }).catch(() => {});
+      createImageBitmap(out).then((bm) => { if (PREP.has(key)) { PREP.set(key, bm); bgKey = ''; } else bm.close && bm.close(); }).catch(() => {});
     } else {
       const cv = document.createElement('canvas'); cv.width = dw; cv.height = dh;
       cv.getContext('2d').putImageData(out, 0, 0); PREP.set(key, cv);
@@ -3563,7 +3614,23 @@ function drawDiag() {
   lines.forEach((t, i) => ctx.fillText(t, 88, 182 + i * 16));
   ctx.restore();
 }
+// If Safari reloads the page mid-game (it does when it runs short of memory, often as the phone
+// turns), the game picks up the saved run instead of showing the title. This tab-only mark says a
+// run was on screen moments ago.
+const LIVE_KEY = 'dtr-live';
+function markLive() {
+  try {
+    const now = Date.now();
+    if (now - (markLive.t || 0) < 2000) return;
+    markLive.t = now;
+    if (overlay.hidden && S.mode === 'season') sessionStorage.setItem(LIVE_KEY, String(now));
+  } catch { /* private mode: no mark */ }
+}
+function wasLive() {
+  try { const t = +sessionStorage.getItem(LIVE_KEY) || 0; sessionStorage.removeItem(LIVE_KEY); return Date.now() - t < 10 * 60 * 1000; } catch { return false; }
+}
 function render() {
+  markLive();
   prepBudget = 16;
   tickCameoCard();
   if (!tipBox.hidden && (render.tipN = ((render.tipN || 0) + 1) % 15) === 0) placeTip();
