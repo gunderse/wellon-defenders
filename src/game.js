@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.48.4';
+export const VERSION = '0.48.5';
 export const W = 360;
 export const H = 640;
 
@@ -588,9 +588,10 @@ export const START = { crowns: 120, embers: 10, roadCrowns: 60 };
 export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
-  steady: { name: 'Steady', hp: 1, embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
+  // v0.48.5: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
+  steady: { name: 'Steady', hp: 1.15, hpBy: [1.2, 1.2, 1.15, 1.02], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
-  hard: { name: 'Hard', hp: 1.1, hpBy: [1.0, 1.2, 1.25, 1.35], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth, and tougher foes from Goldturn on. The hamlet gets half as much again.' },
+  hard: { name: 'Hard', hp: 1.3, hpBy: [1.3, 1.35, 1.3, 1.32], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
 };
 export const diffOf = (S) => DIFFS[S.diff] || DIFFS.steady;
 export const hpMulOf = (S) => { const d = diffOf(S); return d.hpBy ? d.hpBy[Math.min(S.season, d.hpBy.length - 1)] : d.hp; };

@@ -174,6 +174,7 @@ const TIP_TEXT = {
 };
 function wantTip() {
   if (TIPS.off || !overlay.hidden || S.mode !== 'season' || coachOn()) return null;
+  if (!wide && S.phase === 'wave') return null; // on a phone, tips wait for the break between waves
   const want = (k) => (!TIPS.seen[k] ? k : null);
   if (S.night && S.phase === 'prep') return want('night');
   if (S.phase === 'wave' && S.towers.some((t) => abilityReady(S, t))) { const k = want('power'); if (k) return k; }
@@ -195,6 +196,14 @@ function hideTip() { tipNow = null; tipBox.hidden = true; }
 function placeTip() {
   if (tipBox.hidden || !tipBox.getBoundingClientRect || !sheet.getBoundingClientRect) return;
   tipBox.style.bottom = '';
+  // Clear of the powers column, whichever side it stands on.
+  const sp = document.getElementById('spells'), z0 = uiZoom() || 1;
+  tipBox.style.left = ''; tipBox.style.right = '';
+  if (!wide && sp && sp.getBoundingClientRect) {
+    const r = sp.getBoundingClientRect();
+    if (r.width && r.left < innerWidth / 2) tipBox.style.left = `${Math.round((r.right + 8) / z0)}px`;
+    else if (r.width) tipBox.style.right = `${Math.round((innerWidth - r.left + 8) / z0)}px`;
+  }
   const t = tipBox.getBoundingClientRect(), sh = sheet.getBoundingClientRect();
   if (!sh.height || sheet.hidden) return;
   const meet = t.bottom > sh.top && t.top < sh.bottom && t.right > sh.left && t.left < sh.right;
@@ -439,6 +448,13 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (S.phase === 'road') { painting = true; tryLay(ev); return; }
   const pl = plaque();
   if (pl && ev.clientX >= pl.x && ev.clientX <= pl.x + pl.w && ev.clientY >= pl.y && ev.clientY <= pl.y + pl.h) { plaqueTap(); return; }
+  // A tower or an empty ring under the finger always comes first: a hero standing beside it, or a
+  // power still waiting for its target, never swallows the tap (Eric's phone, 21 Dec).
+  const hitCell = cellAt(...toWorld(ev.clientX, ev.clientY));
+  const hitTower = hitCell && towerAt(S, hitCell[0], hitCell[1]);
+  const hitSpot = hitCell && !hitTower && !S.roadSet.has(key(...hitCell)) && !isHearth(...hitCell) && isSpot(S, ...hitCell);
+  if ((hitTower || hitSpot) && aiming) { aiming = null; renderSpells(); }
+  if (hitTower || hitSpot) { selected = hitTower ? { tower: hitTower } : { cell: hitCell }; renderSheet(); return; }
   if (aiming === 'hero') {
     if (moveHero(S, ...toWorld(ev.clientX, ev.clientY))) { aiming = null; renderSpells(); renderSheet(); }
     else { const [x, y] = toWorld(ev.clientX, ev.clientY); S.texts.push({ x, y, text: 'On the road', t: 0, stolen: true }); }
@@ -667,12 +683,14 @@ function renderPop() {
     if (master) {
       const cheapest = Math.min(...ups.map((u) => u.cost));
       ring.append(ringButton('opt master-open' + (S.crowns >= cheapest ? ' ready' : ''), -90, [
-        el('img', { class: 'rmd', src: 'art/ui-md-paths.webp', alt: '' }), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
+        el('span', { class: 'rpaths' }, [icon(t.kind + '3a'), icon(t.kind + '3b')]), el('span', { class: 'oname', text: 'Choose a master path' }), price(cheapest, S.crowns >= cheapest),
       ], () => showMasterCard(t), 'Choose a master path'));
     } else if (ups.length) {
       const up = ups[0], ok = canUpgrade(S, t, 0);
       ring.append(ringButton('opt up' + (ok ? ' ready' : ' off'), -90, [
-        up.mastery ? el('img', { class: 'rmd', src: 'art/ui-md-mastery.webp', alt: '' }) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
+        // The tower it becomes, so each tower's button shows that tower (Eric, 21 Dec); mastery shows
+        // its master form with the laurel badge.
+        up.mastery ? el('span', { class: 'rmastery' }, [icon(t.kind + (t.path ? '3b' : '3a')), el('img', { class: 'rbadge', src: 'art/ui-md-mastery.webp', alt: '' })]) : icon(t.kind + '2'), el('span', { class: 'oname', text: up.mastery ? 'Mastery' : 'Upgrade: ' + up.name }), price(up.cost, ok),
       ], () => { if (upgrade(S, t, 0)) renderPop(); }, `${up.mastery ? up.name : 'Upgrade to ' + up.name}, ${up.cost} crowns`));
     }
     // Right: what it aims at. Each tap moves to the next aim.
@@ -1159,6 +1177,7 @@ function showEnd() {
 
 // A new run, with what the hamlet gives. Any saved run is dropped.
 function restart() {
+  inRun = true;
   S = newGame({ mode: MODE, perks: perksNow(), diff: chosenDiff(), hero: HERO });
   logRunStart();
   store.set(RUN_KEY, null);
@@ -1170,6 +1189,7 @@ function restart() {
 
 // Carry on a saved run where it was last between waves.
 function carryOn(snap) {
+  inRun = true;
   const R = restore(snap);
   if (!R) { restart(); return; }
   S = R;
@@ -1346,6 +1366,7 @@ function startReplay(i, challenge) {
 }
 
 function showHamlet() {
+  inRun = false;
   sound.music('hamlet');
   const snap = savedRun();
   if (!hamPick || !BUILDINGS[hamPick]) hamPick = Object.keys(BUILDINGS).find((k) => canBuy(HAM, k)) || Object.keys(BUILDINGS).find((k) => nextLevel(HAM, k)) || 'counting';
@@ -1504,6 +1525,7 @@ function showSettings(back) {
           sw('Sharpness check', 'Shows screen numbers and a stripe test over the field, for a screenshot', DIAG, () => { DIAG = !DIAG; }),
           // A screen check for playtesting sharpness: what the field is drawn at against what shows.
           el('p', { class: 'ssub note', text: `Screen: ${window.devicePixelRatio || 1}x pixels, zoom ${((window.visualViewport && window.visualViewport.scale) || 1).toFixed(2)}, field drawn at ${canvas.width}×${canvas.height} for ${vw}×${vh} on screen (${(canvas.width / Math.max(1, vw)).toFixed(2)}x). Build v${VERSION}.` }),
+          el('p', { class: 'ssub note', text: (() => { try { const b = JSON.parse(localStorage.getItem(BOOTS_KEY) || '[]'); const e = localStorage.getItem('dtr-lasterr'); return 'Page starts: ' + b.slice(-4).map((x) => `${new Date(x.at).toTimeString().slice(0, 8)} ${x.w}×${x.h}${x.gap !== null ? ' (' + x.gap + 's after play)' : ''}`).join(', ') + (e ? `. Last error: ${e}` : ''); } catch { return ''; } })() }),
           el('button', { class: 'srow', on: () => copyLog(back) }, [
             el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Copy playtest log' }), el('span', { class: 'ssub', text: 'Every wave of your recent runs, to paste to Claude' })]),
             el('span', { class: 'chev', text: logCopied ? 'Copied' : '›' }),
@@ -2094,6 +2116,7 @@ function embers(kind = '') {
 // buttons along the bottom (Eric, 20 Dec: an inviting game, not a website).
 const heroChosen = () => HERO_ORDER.includes(store.get(HERO_KEY));
 function showTitle() {
+  inRun = false;
   const snap = savedRun();
   const L = levelOf(HAM), pts = pointsOf(HAM);
   const stars = HAM.stars || [0, 0, 0, 0];
@@ -3618,17 +3641,30 @@ function drawDiag() {
 // turns), the game picks up the saved run instead of showing the title. This tab-only mark says a
 // run was on screen moments ago.
 const LIVE_KEY = 'dtr-live';
+// v0.48.5: kept in localStorage (a page Safari restores may lose its tab storage) and marked for
+// the whole time a run is open, between waves and under cards too, not only on the bare field.
+var inRun = false; // var: set by restart() and carryOn(), which can run before this line
 function markLive() {
   try {
     const now = Date.now();
-    if (now - (markLive.t || 0) < 2000) return;
+    if (now - (markLive.t || 0) < 1500) return;
     markLive.t = now;
-    if (overlay.hidden && S.mode === 'season') sessionStorage.setItem(LIVE_KEY, String(now));
+    if (inRun && S.mode === 'season') localStorage.setItem(LIVE_KEY, String(now));
   } catch { /* private mode: no mark */ }
 }
 function wasLive() {
-  try { const t = +sessionStorage.getItem(LIVE_KEY) || 0; sessionStorage.removeItem(LIVE_KEY); return Date.now() - t < 10 * 60 * 1000; } catch { return false; }
+  try { const t = +localStorage.getItem(LIVE_KEY) || 0; localStorage.removeItem(LIVE_KEY); return Date.now() - t < 2 * 60 * 1000; } catch { return false; }
 }
+// Each start of the page, with what the last one left: a reload that comes seconds after the last
+// mark is one the page didn't ask for. Shown in Settings > Playtest, to tell what happens on a phone.
+const BOOTS_KEY = 'dtr-boots';
+try {
+  const prev = JSON.parse(localStorage.getItem(BOOTS_KEY) || '[]');
+  const live = +localStorage.getItem(LIVE_KEY) || 0;
+  prev.push({ at: Date.now(), gap: live ? Math.round((Date.now() - live) / 1000) : null, w: innerWidth, h: innerHeight });
+  localStorage.setItem(BOOTS_KEY, JSON.stringify(prev.slice(-6)));
+  window.addEventListener('error', (e) => { try { localStorage.setItem('dtr-lasterr', String(e.message || e).slice(0, 160)); } catch { /* fine */ } });
+} catch { /* fine */ }
 function render() {
   markLive();
   prepBudget = 16;
@@ -4168,7 +4204,7 @@ function checkFoes() {
     foeEl.hidden = false;
     foeTimer = performance.now();
   }
-  if (foeEl && !foeEl.hidden && performance.now() - foeTimer > 9000) foeEl.hidden = true;
+  if (foeEl && !foeEl.hidden && performance.now() - foeTimer > (wide ? 9000 : 6000)) foeEl.hidden = true;
 }
 function foeEntry(type) {
   const met = !!HAM.seen[type];

@@ -1759,3 +1759,19 @@ html, body, canvas, button, #ctl, #spells, #pop, #overlay { touch-action: manipu
 @keyframes bswap { from { opacity: 0; transform: translateY(4px); } }
 #boot .bpct { flex: none; min-width: 3.2em; text-align: right; font: 400 15px Lilita, Nunito, sans-serif; color: #f2cf6e; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { #boot .bpaint, #boot .bflame, #boot .bbar > span::after { animation: none; } }
+
+/* v0.48.5 (Eric's phone, 21 Dec): on a phone the field is the game, so the boss banner and the
+   new-foe card sit in the dark band below the field, never over the towers; tips wait for the
+   break between waves and keep clear of the powers column. */
+body:not(.wide) #bossbanner { top: auto; bottom: calc(env(safe-area-inset-bottom) + 22px); transform: translateX(-50%); min-width: 0; width: min(380px, calc(100% - 24px)); padding: 8px 16px 8px 8px; gap: 12px; }
+body:not(.wide) #bossbanner img { width: 72px; height: 72px; }
+body:not(.wide) #bossbanner .bbname { font-size: 22px; }
+body:not(.wide) #bossbanner { animation-name: bossinlow; }
+body:not(.wide) #bossbanner.out { animation-name: bossoutlow; }
+@keyframes bossinlow { from { transform: translate(-50%, 30px) scale(.8); opacity: 0; } }
+@keyframes bossoutlow { to { transform: translate(-50%, 30px); opacity: 0; } }
+body:not(.wide) #foe { top: auto; bottom: calc(env(safe-area-inset-bottom) + 46px); animation-name: foeinlow; }
+@keyframes foeinlow { from { opacity: 0; transform: translate(-50%, 16px); } }
+/* The upgrade button shows the tower it becomes: both master forms for the path choice. */
+#pop .ring .rbtn .rpaths { display: flex; align-items: flex-end; justify-content: center; height: 38px; margin-top: -4px; }
+#pop .ring .rbtn .rpaths .oicon { width: 26px; height: 36px; margin: 0 -2px; object-fit: contain; }
