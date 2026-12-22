@@ -93,14 +93,30 @@ let pausedAll = false;
 // Pause: music, voice and effects all stop, and pick up again on resume.
 export function pauseAll(p) {
   pausedAll = !!p;
-  if (ctx) { try { if (p) ctx.suspend(); else ctx.resume(); } catch { /* not allowed */ } }
+  if (ctx) { try { if (p) ctx.suspend(); else if (!hiddenNow) ctx.resume(); } catch { /* not allowed */ } }
   for (const el of [track && track.el, voiceEl, stingEl]) {
     if (!el) continue;
-    try { if (p) el.pause(); else { const q = el.play(); if (q && q.catch) q.catch(() => {}); } } catch { /* gone */ }
+    try { if (p) el.pause(); else if (!hiddenNow) { const q = el.play(); if (q && q.catch) q.catch(() => {}); } } catch { /* gone */ }
   }
 }
+// The tab is out of sight (another tab, a minimised window, a locked screen): every sound stops,
+// so a tab left open overnight doesn't play music for hours and keep the browser awake. It picks up
+// again when the tab is shown, unless the game was paused meanwhile. Kept apart from pauseAll, so the
+// player's own pause isn't undone by switching tabs.
+let hiddenNow = false;
+export function setHidden(h) {
+  h = !!h;
+  if (h === hiddenNow) return;
+  hiddenNow = h;
+  if (ctx) { try { if (h) ctx.suspend(); else if (!pausedAll) ctx.resume(); } catch { /* not allowed */ } }
+  for (const el of [track && track.el, voiceEl, stingEl]) {
+    if (!el) continue;
+    try { if (h) el.pause(); else if (!pausedAll) { const q = el.play(); if (q && q.catch) q.catch(() => {}); } } catch { /* gone */ }
+  }
+}
+export const isHidden = () => hiddenNow;
 export function music(place, opts = {}) {
-  if (pausedAll) return;
+  if (pausedAll || hiddenNow) return;
   const name = TRACKS[place] ? place : null;
   if (track && name && track.src === TRACKS[name]) { track.name = name; return; } // the same music carries on
   if (track && track.name === name) return;
@@ -128,7 +144,7 @@ export function music(place, opts = {}) {
 let stingEl = null, stingDip = 1;
 const STING_UNDER = 0.3; // how far the wave music drops under a hero's theme
 export function sting(place, ms = 6000) {
-  if (pausedAll || muted || !TRACKS[place] || typeof Audio === 'undefined') return;
+  if (pausedAll || hiddenNow || muted || !TRACKS[place] || typeof Audio === 'undefined') return;
   if (track && track.src === TRACKS[place]) return; // that theme is already playing
   try {
     if (stingEl) { try { stingEl.pause(); } catch { /* gone */ } }
@@ -282,7 +298,7 @@ const SOUNDS = {
 };
 
 export function play(name) {
-  if (muted || pausedAll) return;
+  if (muted || pausedAll || hiddenNow) return;
   const s = SOUNDS[name];
   if (!s || !ensure() || ctx.state !== 'running') return;
   const now = ctx.currentTime;

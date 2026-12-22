@@ -340,7 +340,12 @@ window.addEventListener('keydown', (ev) => {
     if (b && !b.disabled) { ev.preventDefault(); b.click(); }
   }
 });
-document.addEventListener?.('visibilitychange', () => { if (document.hidden && S.phase === 'wave') setPaused(true, true); });
+// A hidden tab goes quiet in every phase, not only during a wave: before v0.52.1 the title and hamlet
+// music played on in a background tab for as long as it stayed open (a night, once). A wave also pauses.
+document.addEventListener?.('visibilitychange', () => {
+  sound.setHidden(document.hidden);
+  if (document.hidden && S.phase === 'wave') setPaused(true, true);
+});
 let dpr = 1, scale = 1, offX = 0, offY = 0, vw = 0, vh = 0;
 
 
