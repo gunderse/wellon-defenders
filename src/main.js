@@ -9,6 +9,7 @@ import {
   ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
   BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, SIDE_REWARD, changeDiff, tapFind, combosOf, combosAt, COMBOS,
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
+  HERO_RANKS, heroRankOf, setHeroRanks, RANK_SEASON_XP,
 } from './game.js';
 import * as sound from './sound.js';
 import { SCENES, SPEAKERS, SEASON_SCENES, TALE_ORDER, voiceKey, BARKS, barkKey, CAMEOS, cameoKey, HELD_LINES, heldKey, CAMEO_REPLIES, replyKey, BOSS_LINES, bossLineKey, HERO_MID, midKey, HERO_PICK, pickKey } from './story.js';
@@ -66,7 +67,12 @@ function perksNow() {
   if (PLAYTEST) Object.assign(p, unlockAll());
   return p;
 }
-const heroOpen = (k) => PLAYTEST || HERO_JOINS[k] === undefined || ((HAM.stars || [])[HERO_JOINS[k]] || 0) > 0;
+// Every hero is open from the start (Eric, 22 Dec); ranks are what grows with play.
+const heroOpen = (k) => !!HEROES[k];
+const heroXp = (k) => ((HAM.heroXp || {})[k]) || 0;
+const heroRank = (k) => (PLAYTEST ? HERO_RANKS.length : heroRankOf(heroXp(k)));
+const syncRanks = () => setHeroRanks(Object.fromEntries(HERO_ORDER.map((k) => [k, heroRank(k)])));
+syncRanks();
 if (!heroOpen(HERO)) HERO = 'erwin';
 const chosenDiff = () => (DIFFS[store.get(DIFF_KEY)] ? store.get(DIFF_KEY) : 'steady');
 let S = newGame({ mode: MODE, perks: perksNow(), diff: chosenDiff(), hero: HERO });
@@ -1210,6 +1216,7 @@ function showEnd() {
     S.banked = true;
     S.keptHome = S.replay !== undefined ? 0 : keptHome(S);
     S.brought = bankRun(HAM, S);
+    syncRanks();
     store.set(HAMLET_KEY, HAM);
     store.set(RUN_KEY, null);
     lastSave = '';
@@ -1219,6 +1226,7 @@ function showEnd() {
   const home = S.mode === 'season'
     ? [el('p', { class: 'stats', text: `You bring ${S.brought || 0} crowns home to the hamlet${S.keptHome ? `, ${S.keptHome} of them from what was left in hand` : ''}, and ${Math.max(0, S.renownGot || 0)} renown.` }),
       ...(S.gotPoint ? [el('p', { class: 'levelup', text: 'A talent point for holding the season.' })] : []),
+      ...(S.hero && S.heroXpGot ? [el('p', { class: S.rankUp > 0 ? 'levelup' : 'stats', text: S.rankUp > 0 ? `${heroFirst(S.hero.kind)} reaches ${HERO_RANKS[heroRank(S.hero.kind) - 1].name}: ${HERO_RANKS[heroRank(S.hero.kind) - 1].text.toLowerCase()}.` : `${heroFirst(S.hero.kind)} gains ${S.heroXpGot} toward the next rank.` })] : []),
       ...(S.levelUp > 0 ? [el('p', { class: 'levelup', text: `The hamlet reaches level ${levelOf(HAM).lv}: ${S.levelUp === 1 ? 'a talent point' : `${S.levelUp} talent points`} to spend.` })] : [])]
     : [];
   const buttons = [];
@@ -1611,7 +1619,7 @@ function showSettings(back) {
           ]),
         ]),
         group('Playtest', [
-          sw('Unlock everything', 'Every hero, tower, map place and tale, for testing. Your saved progress stays as it is.', PLAYTEST, () => { PLAYTEST = !PLAYTEST; store.set(PLAYTEST_KEY, PLAYTEST); if (!S.towers.length && !S.wave && !S.season) S.unlocked = { ...S.unlocked, ...unlockAll() }; }),
+          sw('Unlock everything', 'Every hero rank, tower, map place and tale, for testing. Your saved progress stays as it is.', PLAYTEST, () => { PLAYTEST = !PLAYTEST; store.set(PLAYTEST_KEY, PLAYTEST); syncRanks(); if (!S.towers.length && !S.wave && !S.season) S.unlocked = { ...S.unlocked, ...unlockAll() }; }),
           sw('Sharpness check', 'Shows screen numbers and a stripe test over the field, for a screenshot', DIAG, () => { DIAG = !DIAG; }),
           // A screen check for playtesting sharpness: what the field is drawn at against what shows.
           el('p', { class: 'ssub note', text: `Screen: ${window.devicePixelRatio || 1}x pixels, zoom ${((window.visualViewport && window.visualViewport.scale) || 1).toFixed(2)}, field drawn at ${canvas.width}×${canvas.height} for ${vw}×${vh} on screen (${(canvas.width / Math.max(1, vw)).toFixed(2)}x). Build v${VERSION}.` }),
@@ -1627,7 +1635,7 @@ function showSettings(back) {
             if (!eraseArmed) { eraseArmed = true; showSettings(back); return; }
             eraseArmed = false;
             for (const k of [HAMLET_KEY, RUN_KEY, TIPS_KEY, LOG_KEY]) store.set(k, null);
-            HAM = newHamlet(); TIPS = { seen: {}, off: false };
+            HAM = newHamlet(); TIPS = { seen: {}, off: false }; syncRanks();
             restart(); store.set(RUN_KEY, null); lastSave = ''; showTitle();
           } }),
           el('p', { class: 'ssub note', text: 'Everything is kept in this browser only.' }),
@@ -2027,6 +2035,17 @@ function showHeroes(back, then = null) {
   };
   const peek = (k) => { heroPeek = k; showHeroes(back, then); if (heroOpen(k)) heroSpeak(k); };
   const fact = (label, value, max) => el('div', { class: 'hfact' }, [el('span', { class: 'hfl', text: label }), el('span', { class: 'hfbar' }, [el('span', { style: `width:${Math.min(100, (100 * value) / max)}%` })])]);
+  // A hero's lasting rank: pips, a bar toward the next, and what the next brings.
+  const rankLine = (k) => {
+    const r = heroRank(k), xp = heroXp(k), next = HERO_RANKS[r];
+    const lo = HERO_RANKS[r - 1].xp, pct = next ? Math.min(100, (100 * (xp - lo)) / (next.xp - lo)) : 100;
+    return el('div', { class: 'hrank' }, [
+      el('span', { class: 'hrpips', 'aria-label': `${HERO_RANKS[r - 1].name} of ${HERO_RANKS.length}` }, HERO_RANKS.map((_, i) => el('i', { class: i < r ? 'on' : '' }))),
+      el('span', { class: 'hrname', text: HERO_RANKS[r - 1].name }),
+      el('span', { class: 'hrbar' }, [el('span', { style: `width:${pct}%` })]),
+      el('span', { class: 'hrnext', text: next ? `Next, ${next.text.charAt(0).toLowerCase() + next.text.slice(1)}` : 'Fully ranked' }),
+    ]);
+  };
   const card = (k) => {
     if (!k) {
       return el('div', { class: 'herocard empty' }, [
@@ -2050,14 +2069,14 @@ function showHeroes(back, then = null) {
         el('p', { class: 'oblurb', text: d.blurb }),
         fact('Life', d.hp, 210), fact('Strength', d.sheet.str, 10), fact('Agility', d.sheet.agi, 10), fact('Lore', d.sheet.lore, 10),
         el('p', { class: 'hskill' }, [el('b', { text: d.skill.name + ': ' }), el('span', { text: d.skill.blurb + '.' })]),
-        ...(SHEETS[k] ? [el('button', { class: 'btn sheetbtn', text: 'Character sheet', on: () => showSheet(k, () => showHeroes(back, then)) })] : []),
+        rankLine(k),
       ]),
       ...(HERO === k && !then ? [el('span', { class: 'hchosen', text: 'Chosen' })] : []),
     ]);
   };
   const name = lookOpen ? heroFirst(look) : '';
   overlay.replaceChildren(dialog({
-    cls: 'heropanel', kicker: then ? 'Before the year begins' : 'Who stands on the road with you', title: 'Choose your hero', close: back,
+    cls: 'heropanel fit', kicker: then ? 'Before the year begins' : 'Who stands on the road with you', title: 'Choose your hero', close: back,
     body: [
       // A row of faces to pick from, and the one you're looking at under it: no scrolling, even with six.
       el('div', { class: 'heropick' }, HERO_ORDER.map((k) => {
@@ -2065,13 +2084,14 @@ function showHeroes(back, then = null) {
         return el('button', { class: 'hpick' + (on ? ' on' : '') + (open ? '' : ' locked'), 'aria-pressed': String(on), 'aria-label': open ? HEROES[k].name : `${HEROES[k].name}: joins once ${SEASONS[HERO_JOINS[k]].name} is held`, on: () => peek(k) }, [
           el('img', { src: `art/pt-${k}.webp`, alt: '' }),
           el('span', { class: 'hpn', text: heroFirst(k) }),
+          el('span', { class: 'hpr', text: ['I', 'II', 'III', 'IV', 'V'][heroRank(k) - 1] }),
           ...(open ? [] : [el('span', { class: 'hlock', text: '🔒' })]),
         ]);
       })),
       el('div', { class: 'herocards' }, [card(look)]),
       ...(then ? [] : [el('p', { class: 'small', text: fresh || S.mode !== 'season' ? 'Your choice counts from this run on.' : 'Your choice counts from the next year you begin; this one keeps its hero.' })]),
     ],
-    foot: [lookOpen
+    foot: [...(lookOpen && SHEETS[look] ? [el('button', { class: 'ghost sheetbtn', text: 'Character sheet', on: () => showSheet(look, () => showHeroes(back, then)) })] : []), lookOpen
       ? el('button', { class: 'primary go', text: then ? `Begin with ${name}` : (HERO === look ? `Go with ${name}` : `Choose ${name}`), on: commit })
       : el('button', { class: 'primary', disabled: 'true', text: look ? 'Not yet joined' : 'Tap a hero to meet them' })],
   }));

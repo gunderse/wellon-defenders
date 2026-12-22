@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.51.0';
+export const VERSION = '0.52.0';
 export const W = 360;
 export const H = 640;
 
@@ -205,15 +205,32 @@ Object.assign(HEROES, {
 // Erwin's skill icon is set on the skill itself (Eric's sheet 6).
 HEROES.gideon.skill.icon = 'ic-sp-watch-r';
 export const HERO_ORDER = ['erwin', 'gideon', 'simonus', 'pike', 'fox', 'eryss'];
+// Hero ranks (Eric, 22 Dec: every hero open from the start, and the reward for playing moves onto
+// the heroes). A rank lasts between years; it grows with the foes that hero turns back and the
+// seasons held with them. The thresholds and the perks are Claude's drafts.
+export const HERO_RANKS = [
+  { xp: 0, name: 'Rank I', text: 'Where every hero starts' },
+  { xp: 60, name: 'Rank II', text: '15% more life' },
+  { xp: 160, name: 'Rank III', text: 'The skill comes back 15% sooner' },
+  { xp: 300, name: 'Rank IV', text: '15% more harm' },
+  { xp: 500, name: 'Rank V', text: 'The skill hits 40% harder and reaches 15% further' },
+];
+export const RANK_SEASON_XP = 25; // each season held with a hero; plus one for each foe they turn back
+export const heroRankOf = (xp = 0) => { let r = 1; HERO_RANKS.forEach((k, i) => { if (xp >= k.xp) r = i + 1; }); return r; };
+let RANKS = {}; // the hamlet's ranks, set by the game screen
+export const setHeroRanks = (r) => { RANKS = r || {}; };
+const rankOn = (S, k) => ((S && S.heroRanks) || RANKS)[k] || 1;
 export const heroLevel = (h) => Math.min(HEROES[h.kind].levels, 1 + Math.floor((h.kills || 0) / HEROES[h.kind].killsPer));
 export function heroStats(h, S) {
   const d = HEROES[h.kind], lv = heroLevel(h);
   const tal = (S && S.tal) || {};
   const extra = tal.apprentice ? 1 : 0;
-  const life = 1 + (tal.heroLife || 0), str = (1 + 0.15 * (lv - 1)) * (1 + (tal.heroStr || 0));
+  const rk = rankOn(S, h.kind);
+  const life = (1 + (tal.heroLife || 0)) * (rk >= 2 ? 1.15 : 1), str = (1 + 0.15 * (lv - 1)) * (1 + (tal.heroStr || 0)) * (rk >= 4 ? 1.15 : 1);
   return {
-    ...d, lv, maxhp: Math.round(d.hp * (1 + 0.15 * (lv - 1)) * life), dps: d.dps * str, boost: d.boost * (1 + extra),
-    cool: d.skill.cool * (extra ? 0.75 : 1) * (1 - (tal.heroSkill || 0)), respawn: d.respawn * (tal.heroBack ? 0.5 : 1), regen: d.regen * (tal.heroRegen ? 3 : 1),
+    ...d, lv, rank: rk, maxhp: Math.round(d.hp * (1 + 0.15 * (lv - 1)) * life), dps: d.dps * str, boost: d.boost * (1 + extra),
+    ...(rk >= 5 ? { skill: { ...d.skill, burst: d.skill.burst * 1.4, radius: Math.round(d.skill.radius * 1.15) } } : {}),
+    cool: d.skill.cool * (extra ? 0.75 : 1) * (1 - (tal.heroSkill || 0)) * (rk >= 3 ? 0.85 : 1), respawn: d.respawn * (tal.heroBack ? 0.5 : 1), regen: d.regen * (tal.heroRegen ? 3 : 1),
     ...(d.shoot ? { shoot: { ...d.shoot, damage: d.shoot.damage * str } } : {}),
   };
 }
@@ -588,7 +605,7 @@ export const START = { crowns: 120, embers: 10, roadCrowns: 60 };
 export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
-  // v0.51.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
+  // v0.52.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
   steady: { name: 'Steady', hp: 1.15, hpBy: [1.3, 1.2, 1.25, 1.1], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
   hard: { name: 'Hard', hp: 1.3, hpBy: [1.42, 1.28, 1.32, 1.38], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },

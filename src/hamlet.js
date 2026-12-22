@@ -1,4 +1,4 @@
-import { DIFFS, ENEMIES } from './game.js';
+import { DIFFS, ENEMIES, HEROES, heroRankOf, RANK_SEASON_XP } from './game.js';
 // The hamlet between runs: what a run brings home, and what it buys for the next run.
 // Pure rules, no screen or storage, so the tests can run them.
 
@@ -176,6 +176,8 @@ export function cleanHamlet(H) {
   const n = (v, lo = 0) => (Number.isFinite(v) && v >= lo ? Math.floor(v) : lo);
   const out = { ...fresh, ...H };
   out.heldPts = Math.min(200, n(H.heldPts));
+  out.heroXp = {};
+  for (const k of Object.keys(HEROES)) if (H.heroXp && n(H.heroXp[k])) out.heroXp[k] = Math.min(100000, n(H.heroXp[k]));
   out.chest = n(H.chest); out.runs = n(H.runs); out.years = n(H.years); out.night = n(H.night); out.turned = n(H.turned);
   out.built = {};
   for (const k of Object.keys(BUILDINGS)) out.built[k] = Math.min(n((H.built || {})[k]), BUILDINGS[k].levels.length);
@@ -243,6 +245,14 @@ export function bankRun(H, S) {
   H.renown = (H.renown || 0) + Math.max(0, S.renownGot);
   S.levelUp = levelOf(H).lv - was;
   H.turned = (H.turned || 0) + S.killed - (S.killedPaid || 0);
+  // Hero ranks: the hero who walked this run earns from it (half for a replay, nothing in the Long Night's tail).
+  if (S.hero && S.hero.kind && !S.night) {
+    const held = (S.stars || []).filter((n) => n > 0).length;
+    const xp = Math.round(((S.hero.kills || 0) + RANK_SEASON_XP * held) * (S.replay !== undefined ? 0.5 : 1));
+    const was = heroRankOf(((H.heroXp ||= {})[S.hero.kind]) || 0);
+    H.heroXp[S.hero.kind] = (H.heroXp[S.hero.kind] || 0) + xp;
+    S.heroXpGot = xp; S.rankUp = heroRankOf(H.heroXp[S.hero.kind]) - was;
+  }
   if (S.night) {
     // The rest of a run that went on past a held year: the run and the year were counted then.
     H.night = Math.max(H.night || 0, S.nightHeld || 0);
