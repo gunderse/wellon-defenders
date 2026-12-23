@@ -92,6 +92,12 @@ guide.hidden = true;
 // The pause card: a parchment plaque over the field with where the year stands and how the
 // road is going, and one big button back to the fight. The field stays live for building.
 const pauseCard = document.getElementById('pausecard');
+const LIBRARY_URL = 'https://gunderse.github.io/wellon-library/';
+function toLibrary() {
+  try { if (inRun) persist(); } catch { /* nothing to save */ }
+  sound.stopVoice();
+  location.href = LIBRARY_URL;
+}
 function renderPauseCard() {
   if (!pauseCard) return;
   const show = paused && !!overlay.hidden && !S.over && S.phase !== 'won' && S.phase !== 'lost';
@@ -118,10 +124,15 @@ function renderPauseCard() {
       el('div', { class: 'pdrow' }, Object.keys(DIFFS).map((d) => el('button', { class: 'pd' + (S.diff === d ? ' on' : ''), text: DIFFS[d].name, on: () => { if (changeDiff(S, d)) { store.set(DIFF_KEY, d); persist(); } renderPauseCard(); } }))),
       el('span', { class: 'pdnote', text: 'A change counts for foes from the next wave on.' }),
     ])] : []),
-    ...(S.mode === 'season' && inRun ? [el('div', { class: 'pgo' }, [
-      el('button', { class: 'tround' + (pointsOf(HAM) > 0 ? ' glowcall' : ''), 'aria-label': 'The hamlet', ...(pointsOf(HAM) > 0 ? { 'data-badge': String(pointsOf(HAM)) } : {}), on: () => { showMap.kept = false; showHamlet(); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-hamlet.webp', alt: '' })]), el('span', { class: 'trname', text: 'Hamlet' })]),
-      el('button', { class: 'tround', 'aria-label': 'The map', on: () => { showMap.kept = false; showMap(backToField); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-map.webp', alt: '' })]), el('span', { class: 'trname', text: 'Map' })]),
-    ])] : []),
+    // Hamlet and map in a season; back to the Wellon library from any battle (Eric, 23 Dec), the
+    // year saved first so the title screen offers Carry on when he comes back.
+    el('div', { class: 'pgo' }, [
+      ...(S.mode === 'season' && inRun ? [
+        el('button', { class: 'tround' + (pointsOf(HAM) > 0 ? ' glowcall' : ''), 'aria-label': 'The hamlet', ...(pointsOf(HAM) > 0 ? { 'data-badge': String(pointsOf(HAM)) } : {}), on: () => { showMap.kept = false; showHamlet(); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-hamlet.webp', alt: '' })]), el('span', { class: 'trname', text: 'Hamlet' })]),
+        el('button', { class: 'tround', 'aria-label': 'The map', on: () => { showMap.kept = false; showMap(backToField); } }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-map.webp', alt: '' })]), el('span', { class: 'trname', text: 'Map' })]),
+      ] : []),
+      el('button', { class: 'tround', 'aria-label': 'Save and go to the Wellon library', on: toLibrary }, [el('span', { class: 'trpic' }, [el('img', { src: 'art/ui-md-ledger.webp', alt: '' })]), el('span', { class: 'trname', text: 'Library' })]),
+    ]),
     el('button', { class: 'btn gold presume', text: 'Back to the fight', on: () => setPaused(false) }),
   );
 }
@@ -223,11 +234,14 @@ function placeTip() {
     else if (r.width) tipBox.style.right = `${Math.round((innerWidth - r.left + 8) / z0)}px`;
   }
   const t = tipBox.getBoundingClientRect(), sh = sheet.getBoundingClientRect();
-  if (!sh.height || sheet.hidden) return;
-  const meet = t.bottom > sh.top && t.top < sh.bottom && t.right > sh.left && t.left < sh.right;
-  if (!meet) return;
   const z = uiZoom() || 1;
-  tipBox.style.bottom = `${Math.round((innerHeight - sh.top + 8) / z)}px`;
+  const meet = sh.height && !sheet.hidden && t.bottom > sh.top && t.top < sh.bottom && t.right > sh.left && t.left < sh.right;
+  if (meet) tipBox.style.bottom = `${Math.round((innerHeight - sh.top + 8) / z)}px`;
+  // Whatever moved it, it ends wholly on screen (Eric, 23 Dec: a tip ran off the bottom right).
+  const b = tipBox.getBoundingClientRect();
+  if (b.bottom > innerHeight - 8 || b.top < 8) tipBox.style.bottom = `${Math.round(Math.max(8, Math.min(innerHeight - b.height - 8, innerHeight - b.bottom)) / z)}px`;
+  if (b.right > innerWidth - 8) { tipBox.style.left = 'auto'; tipBox.style.right = `${Math.round(8 / z)}px`; }
+  if (b.left < 8) { tipBox.style.left = `${Math.round(8 / z)}px`; }
 }
 function checkTip() {
   const k = wantTip();
@@ -398,9 +412,15 @@ function resize() {
   const bw = (turned ? ROWS : COLS) * CELL, bh = (turned ? COLS : ROWS) * CELL;
   SIDE = Math.round(Math.max(272, Math.min(352, vw * 0.32)) * uiZoom());
   const stackScale = Math.min(vw / bw, (vh - stackRoom.top - stackRoom.bottom) / bh);
-  const sideScale = Math.min((vw - SIDE - 12) / bw, (vh - 12 - 40) / bh);
+  // Margins round the board in the side layout, so the road's way in never runs along a screen
+  // edge (Eric, 23 Dec, iPad): a little on the left, and room under the gate at the bottom.
+  const EDGE_L = vw >= 900 ? 34 : 14, EDGE_B = vw >= 900 ? 40 : 18;
+  const sideScale = Math.min((vw - SIDE - 12 - EDGE_L - 12) / bw, (vh - 12 - 40 - EDGE_B) / bh);
   const wasWide = wide;
-  wide = vw >= 560 && sideScale > stackScale * 1.04;
+  // A landscape tablet always takes the side layout, even when its board comes out a little smaller, so the
+  // right of the screen holds the bars, the hero and the powers rather than empty grass, and nothing
+  // covers the board's bottom edge where the road comes in.
+  wide = vw >= 560 && (sideScale > stackScale * 1.04 || (turned && vw >= 900));
   if (wide !== wasWide) bottomRoom = wide ? 130 : stackRoom.bottom;
   if (document.body && document.body.classList) document.body.classList.toggle('wide', wide);
   if (rootStyle && rootStyle.setProperty) { rootStyle.setProperty('--side', (SIDE - 16) / uiZoom() + 'px'); rootStyle.setProperty('--ui', String(uiZoom())); }
@@ -409,9 +429,9 @@ function resize() {
   if (wide) {
     // 40 above for the boss bar. The cards float on the right; when the screen is wide enough
     // the board sits in the middle, with field on both sides, rather than pushed to the left.
-    left = 6; top = 6 + 40; roomW = vw - SIDE - 12; roomH = vh - 12 - 40;
+    left = 6 + EDGE_L; top = 6 + 40; roomW = vw - SIDE - 12 - EDGE_L - 12; roomH = vh - 12 - 40 - EDGE_B;
     const k = Math.min(roomW / bw, roomH / bh), spare = vw - bw * k;
-    if (spare / 2 >= SIDE) { left = 0; roomW = vw; }
+    if (spare / 2 >= SIDE + EDGE_L) { left = 0; roomW = vw; }
   }
   else { left = 0; top = topRoom; roomW = vw; roomH = vh - topRoom - bottomRoom; }
   scale = Math.min(roomW / bw, roomH / bh);
@@ -668,17 +688,33 @@ function ringButton(cls, angle, kids, on, label) {
 // The ring rebuilds whenever crowns or an ability's wait change; only its first showing for a
 // spot or tower plays the pop-in, so a refresh during a wave doesn't flash the buttons again.
 let popKey = null;
+let popToken = 0;
 function renderPop() {
-  pop.replaceChildren();
-  if (!selected) { pop.hidden = true; popKey = null; return; }
+  const token = ++popToken;
+  if (!selected) { pop.replaceChildren(); pop.hidden = true; popKey = null; return; }
   pop.hidden = false;
   const key = selected.cell ? 'c' + selected.cell.join(',') : selected.tower ? 't' + S.towers.indexOf(selected.tower) : 'x';
-  pop.classList.toggle('calm', key === popKey);
+  const calm = key === popKey;
   popKey = key;
-  pop.classList.toggle('build', !!selected.cell);
   const ring = el('div', { class: 'ring' });
   const card = el('div', { class: 'rcard' });
-  pop.append(ring, card);
+  // The new buttons are built aside and swapped in whole. When the ring is only refreshing (same
+  // spot or tower), the swap waits until every picture in it is decoded, so Safari never paints a
+  // frame of empty buttons between taps (Eric, 23 Dec: the ring flashed after an upgrade).
+  const swap = () => {
+    if (token !== popToken) return;
+    pop.classList.toggle('calm', calm);
+    pop.classList.toggle('build', !!selected.cell);
+    pop.replaceChildren(ring, card);
+    placePop();
+  };
+  try { buildPop(ring, card); } finally {
+    const imgs = calm && ring.querySelectorAll ? [...ring.querySelectorAll('img'), ...card.querySelectorAll('img')] : [];
+    const waits = imgs.filter((i) => i.decode).map((i) => i.decode().catch(() => {}));
+    if (waits.length) Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 120))]).then(swap); else swap();
+  }
+}
+function buildPop(ring, card) {
   if (selected.cell) {
     const [c, r] = selected.cell;
     const kinds = Object.keys(TOWERS).filter((k) => S.unlocked[k]);
@@ -769,7 +805,6 @@ function renderPop() {
         : !ups.length ? [el('p', { class: 'ohint', text: 'Fully upgraded.' })] : []),
     );
   }
-  placePop();
 }
 
 // The size the menus and bars are drawn at: larger on tablets and computers with room to spare.
@@ -793,21 +828,74 @@ function placePop() {
   const card = pop.querySelector ? pop.querySelector('.rcard') : null;
   if (!card) return;
   const cw = (card.offsetWidth || 230) * z, ch = (card.offsetHeight || 110) * z;
-  let place = 'below';
-  if (sy + R + ch > vh - 8) place = sy - R - ch >= 8 ? 'above' : sx + R + cw <= vw - 8 ? 'right' : 'left';
+  const fits = { below: sy + R + ch <= vh - 8, above: sy - R - ch >= 8, right: sx + R + cw <= vw - 8, left: true };
+  let place = fits.below ? 'below' : fits.above ? 'above' : fits.right ? 'right' : 'left';
+  // While the same spot or tower stays open, the card keeps its side if it still fits there, so a
+  // tap that changes its text doesn't make it jump to the other side of the ring.
+  if (pop.classList.contains('calm') && pop.dataset.card && fits[pop.dataset.card]) place = pop.dataset.card;
   pop.dataset.card = place;
   // Keep the card on screen sideways.
   const half = cw / 2;
   const shift = place === 'below' || place === 'above' ? Math.max(8 + half - sx, Math.min(0, vw - 8 - half - sx)) : 0;
   card.style.setProperty('--shift', shift / z + 'px');
+  card.style.setProperty('--vshift', '0px');
+  // Last, measure the card where it landed and pull it back inside the screen on any side
+  // (Eric, 23 Dec: a card ran off the bottom right on his iPad).
+  if (card.getBoundingClientRect) {
+    const b = card.getBoundingClientRect();
+    if (b.width) {
+      const dx = b.left < 8 ? 8 - b.left : b.right > vw - 8 ? vw - 8 - b.right : 0;
+      const dy = b.top < 8 ? 8 - b.top : b.bottom > vh - 8 ? vh - 8 - b.bottom : 0;
+      if (dx) card.style.setProperty('--shift', (shift + dx) / z + 'px');
+      if (dy) card.style.setProperty('--vshift', dy / z + 'px');
+    }
+  }
 }
 
 function renderSheet() {
   renderSheetBody();
   if (measureRoom()) resize();
 }
+// The season ahead, in the side panel of the landscape layout (v0.53, Eric 23 Dec: the right of
+// the screen stood empty on his iPad): each wave of this season as a row of faces, the one coming
+// or under way lit, the ones held ticked. It only redraws when the wave or the phase changes.
+let aheadBox = null, aheadKey = '';
+function renderAhead() {
+  if (typeof document === 'undefined' || !document.body || !document.body.append) return;
+  if (!aheadBox) { aheadBox = el('div', { id: 'ahead', 'aria-label': 'The season ahead' }); document.body.append(aheadBox); }
+  const show = wide && S.mode === 'season' && overlay.hidden && ['prep', 'wave', 'market', 'turned'].includes(S.phase);
+  if (aheadBox.hidden !== !show) aheadBox.hidden = !show;
+  if (!show) { aheadKey = ''; return; }
+  const sn = seasonOf(S), key = `${S.season}|${S.stage || ''}|${S.wave}|${S.phase}|${sn.waves.length}|${vw}x${vh}|${sheet.offsetHeight || 0}`;
+  if (key === aheadKey) return;
+  aheadKey = key;
+  requestAnimationFrame(fitAhead);
+  aheadBox.replaceChildren(
+    el('p', { class: 'ahhead', text: `${sn.name}: the waves ahead` }),
+    ...sn.waves.map((w, i) => {
+      const count = {};
+      for (const [type, n] of w.groups) count[type] = (count[type] || 0) + n;
+      const types = Object.keys(count).sort((a, b) => (ENEMIES[b].boss ? 1e6 : count[b]) - (ENEMIES[a].boss ? 1e6 : count[a])).slice(0, 4);
+      const done = i < S.wave || (i === S.wave && S.phase !== 'prep' && S.phase !== 'wave'), now = i === S.wave && !done;
+      return el('div', { class: 'ahrow' + (done ? ' done' : '') + (now ? ' now' : '') + (w.boss ? ' boss' : '') }, [
+        el('span', { class: 'ahn', text: done ? '✓' : String(i + 1) }),
+        el('span', { class: 'ahfaces' }, types.map((t) => el('span', { class: 'ahface' + (ENEMIES[t].boss ? ' b' : '') }, [portrait(t, 30), el('span', { class: 'ahc', text: ENEMIES[t].boss ? 'Boss' : '×' + count[t] })]))),
+      ]);
+    }),
+  );
+}
+// Only whole rows show: any that would reach the panel at the bottom are left out, the held ones first.
+function fitAhead() {
+  if (!aheadBox || aheadBox.hidden || !sheet.getBoundingClientRect) return;
+  const rows = [...aheadBox.querySelectorAll('.ahrow')];
+  rows.forEach((r) => { r.hidden = false; });
+  const limit = sheet.getBoundingClientRect().top - 10;
+  const order = [...rows.filter((r) => r.classList.contains('done')), ...rows.filter((r) => !r.classList.contains('done')).reverse()];
+  for (const r of order) { if (aheadBox.getBoundingClientRect().bottom <= limit) break; r.hidden = true; }
+}
 function renderSheetBody() {
   renderPop();
+  renderAhead();
   sheet.replaceChildren();
   if (S.phase === 'road') {
     const left = tilesLeft(S);
@@ -2125,7 +2213,7 @@ function showSheet(k, back) {
         el('dl', { class: 'csfacts', }, h.traits.flatMap(([a, b]) => [el('dt', { text: a }), el('dd', { text: b })])),
       ]),
     ])],
-    foot: [el('div', { class: 'frow' }, [el('button', { class: 'primary go', text: 'Back to the heroes', on: back }), el('button', { class: 'ghost', text: 'Wellon library', on: () => { sound.stopVoice(); location.href = 'https://gunderse.github.io/wellon-library/'; } })])],
+    foot: [el('div', { class: 'frow' }, [el('button', { class: 'primary go', text: 'Back to the heroes', on: back }), el('button', { class: 'ghost', text: 'Wellon library', on: toLibrary })])],
   }));
   overlay.hidden = false;
   fitSoon();
@@ -2359,7 +2447,7 @@ function showTitle() {
       round('ui-md-tales', 'Tales', () => showTales(showTitle)),
       round('ui-md-music', 'Music', () => showJukebox(showTitle)),
       round('ui-md-gear', 'Settings', () => showSettings(showTitle)),
-      round('ui-md-ledger', 'Library', () => { sound.stopVoice(); location.href = 'https://gunderse.github.io/wellon-library/'; }),
+      round('ui-md-ledger', 'Library', toLibrary),
     ]),
     ...(HAM.runs ? [el('p', { class: 'records', text: [...records(HAM).slice(0, 2), `Furthest: ${HAM.best ? `${SEASONS[HAM.best.season].name}${HAM.best.won ? ' held' : `, wave ${HAM.best.wave + 1}`}` : 'none yet'}`].join(' · ') })] : []),
     el('p', { class: 'version', text: `Alpha v${VERSION}` }),
@@ -3989,6 +4077,7 @@ try {
 function render() {
   markLive();
   if (mapBtn) { const want = !midYear(); if (mapBtn.hidden !== want) mapBtn.hidden = want; }
+  renderAhead();
   prepBudget = 16;
   tickCameoCard();
   if (!tipBox.hidden && (render.tipN = ((render.tipN || 0) + 1) % 15) === 0) placeTip();
@@ -4400,12 +4489,15 @@ function plaque() {
   const vert = Math.abs(ny - gy) > Math.abs(nx - gx);
   let x, y, w, h;
   const slots = groups.length + (more ? 1 : 0);
+  // It starts a cell and a half up the road from the gate, so the way in itself stays in view
+  // (Eric, 23 Dec: the plaque hid the road's entry on his iPad).
+  const GAP = 60 * scale;
   if (!vert) {
     w = 122 + slots * 60 + (groups.some((g) => ENEMIES[g.type].boss) ? 14 : 0); h = 46;
-    x = nx < gx ? gx - 22 * scale - w : gx + 22 * scale; y = gy - h / 2;
+    x = nx < gx ? gx - GAP - w : gx + GAP; y = gy - h / 2;
   } else {
     w = 56; h = 62 + slots * 50;
-    x = gx - w / 2; y = ny < gy ? gy - 22 * scale - h : gy + 22 * scale;
+    x = gx - w / 2; y = ny < gy ? gy - GAP - h : gy + GAP;
   }
   x = Math.max(6, Math.min(vw - w - 6, x)); y = Math.max(6, Math.min(vh - h - 6, y));
   return { x, y, w, h, vert, groups, more, label: pw.label, boss: !!w0.boss };
