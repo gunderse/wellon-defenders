@@ -4602,9 +4602,16 @@ let last = performance.now();
 let abilityShown = null;
 let lastCrowns = -1;
 let lastEarly = false;
+// The field is drawn no faster than 60 times a second (a 120 Hz iPad would otherwise draw it twice as often), and only
+// about 15 times a second while a screen such as the title, the hamlet or a menu covers it outside a wave, when
+// nothing behind it moves. Eric's iPad ran hot and drained while playing (23 Dec).
+let lastStep = 0, lastDraw = 0;
 function frame(now) {
   if (crashed) return;
-  try { step(now); } catch (err) { showCrash(err); return; }
+  if (now - lastStep >= 15.5) {
+    lastStep = now;
+    try { step(now); } catch (err) { showCrash(err); return; }
+  }
   requestAnimationFrame(frame);
 }
 function step(now) {
@@ -4668,7 +4675,8 @@ function step(now) {
   renderSpells();
   lastCrowns = S.crowns;
   renderHud();
-  render();
+  const covered = !overlay.hidden && !(S.phase === 'wave' && !paused);
+  if (!covered || now - lastDraw >= 66) { lastDraw = now; render(); }
 }
 requestAnimationFrame(frame);
 
