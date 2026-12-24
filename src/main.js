@@ -1743,7 +1743,8 @@ function showSettings(back) {
   const saveVol = () => store.set(VOL_KEY, sound.volumes());
   const tipsLeft = !TIPS.off && Object.keys(TIP_TEXT).some((k) => !TIPS.seen[k]);
   const group = (title, rows) => el('section', { class: 'sgroup' }, [el('p', { class: 'shead', text: title }), ...rows]);
-  const done = () => { eraseArmed = false; logCopied = false; logShown = false; back(); };
+  settingsBack = back;
+  const done = () => { eraseArmed = false; logCopied = false; logShown = false; saveNote = ''; back(); };
   overlay.replaceChildren(
     dialog({ cls: 'settingspanel', kicker: `Alpha v${VERSION}`, title: 'Settings', close: done, foot: [el('button', { class: 'primary', text: 'Done', on: done })], body: [
       el('div', { class: 'settings' }, [
@@ -1786,13 +1787,120 @@ function showSettings(back) {
             HAM = newHamlet(); TIPS = { seen: {}, off: false }; syncRanks();
             restart(); store.set(RUN_KEY, null); lastSave = ''; showTitle();
           } }),
-          el('p', { class: 'ssub note', text: 'Everything is kept in this browser only.' }),
+          el('button', { class: 'srow', on: exportSave }, [
+            el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Save to a file' }), el('span', { class: 'ssub', text: saveNote || 'Your hamlet, deeds, heroes and any year in hand, to open on another device' })]),
+            el('span', { class: 'chev', text: '›' }),
+          ]),
+          el('button', { class: 'srow', on: pickSaveFile }, [
+            el('span', { class: 'stext' }, [el('span', { class: 'oname', text: 'Load from a file' }), el('span', { class: 'ssub', text: 'Takes a save file from another device. You see what it holds before anything changes.' })]),
+            el('span', { class: 'chev', text: '›' }),
+          ]),
+          el('p', { class: 'ssub note', text: 'Progress is kept in this browser. Save to a file to move it to another device.' }),
         ]),
       ]),
     ] }),
   );
   overlay.hidden = false;
 }
+// ---------- moving progress to another device (v0.55, Eric 24 Dec) ----------
+// A save file is plain JSON: which game it is, its format, the build and time it was made, and the
+// saved keys as they stand in this browser. Loading one checks every part, shows what it holds,
+// and replaces this device's progress only after a second tap.
+const SAVE_FORMAT = 1, SAVE_GAME = 'defend-the-realm';
+const SAVE_KEYS = ['dtr-hamlet', 'dtr-run', 'dtr-hero', 'dtr-diff', 'dtr-tips', 'dtr-story', 'dtr-voices', 'dtr-sound', 'dtr-vol', 'dtr-buzz', 'dtr-log', 'dtr-playtest'];
+let saveNote = '';
+function saveFileText() {
+  const data = {};
+  for (const k of SAVE_KEYS) { try { const v = localStorage.getItem(k); if (v !== null) data[k] = JSON.parse(v); } catch { /* skip a broken key */ } }
+  return JSON.stringify({ game: SAVE_GAME, format: SAVE_FORMAT, build: VERSION, at: new Date().toISOString(), data }, null, 1);
+}
+async function exportSave() {
+  const text = saveFileText();
+  const name = `defend-the-realm-save-${new Date().toISOString().slice(0, 10)}.json`;
+  let shared = false;
+  try {
+    // On an iPhone or iPad this opens the share sheet: Save to Files, AirDrop, Mail and the rest.
+    if (typeof File !== 'undefined' && navigator.canShare) {
+      const file = new File([text], name, { type: 'application/json' });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Defend the Realm save' }); shared = true; }
+    }
+  } catch (e) { if (e && e.name === 'AbortError') { saveNote = 'Not saved: the share was closed.'; refreshSettings(); return; } }
+  if (!shared) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const a = el('a', { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  saveNote = `Saved as ${name}.`;
+  refreshSettings();
+}
+let settingsBack = null;
+const refreshSettings = () => { if (settingsBack && !overlay.hidden) showSettings(settingsBack); };
+function pickSaveFile() {
+  const input = el('input', { type: 'file', accept: '.json,application/json,text/plain', style: 'display:none' });
+  input.addEventListener('change', () => {
+    const f = input.files && input.files[0];
+    input.remove();
+    if (!f) return;
+    if (f.size > 2e6) { loadProblem('That file is too big to be a Defend the Realm save.'); return; }
+    const r = new FileReader();
+    r.onload = () => checkSave(String(r.result || ''));
+    r.onerror = () => loadProblem('That file could not be read.');
+    r.readAsText(f);
+  });
+  document.body.append(input);
+  input.click();
+}
+// Every part of a save is checked before anything is written; any doubt and nothing changes.
+function readSave(text) {
+  let o;
+  try { o = JSON.parse(text); } catch { return { error: 'That file is not a save file.' }; }
+  if (!o || typeof o !== 'object' || o.game !== SAVE_GAME) return { error: 'That file is not a Defend the Realm save.' };
+  if (o.format !== SAVE_FORMAT) return { error: 'That save was made by a newer or older build than this one can read.' };
+  if (!o.data || typeof o.data !== 'object') return { error: 'That save has nothing in it.' };
+  const data = {};
+  for (const [k, v] of Object.entries(o.data)) if (SAVE_KEYS.includes(k)) data[k] = v;
+  if (data['dtr-hamlet'] !== undefined) {
+    if (!data['dtr-hamlet'] || data['dtr-hamlet'].v !== 1) return { error: 'The hamlet in that save could not be read.' };
+    data['dtr-hamlet'] = cleanHamlet(data['dtr-hamlet']);
+  }
+  if (data['dtr-run'] !== undefined && data['dtr-run'] !== null && !restore(JSON.parse(JSON.stringify(data['dtr-run'])))) delete data['dtr-run']; // a year that won't load is left out
+  if (data['dtr-hero'] !== undefined && !HEROES[data['dtr-hero']]) delete data['dtr-hero'];
+  if (data['dtr-diff'] !== undefined && !DIFFS[data['dtr-diff']]) delete data['dtr-diff'];
+  if (!Object.keys(data).length) return { error: 'That save has nothing in it.' };
+  return { data, build: typeof o.build === 'string' ? o.build.slice(0, 20) : '', at: typeof o.at === 'string' ? o.at : '' };
+}
+function loadProblem(msg) {
+  overlay.replaceChildren(dialog({ cls: 'loadpanel', title: 'Load from a file', close: () => showSettings(settingsBack || showTitle), body: [el('p', { class: 'gnote', text: msg }), el('p', { class: 'small', text: 'Nothing on this device has changed.' })], foot: [el('button', { class: 'primary', text: 'Back to settings', on: () => showSettings(settingsBack || showTitle) })] }));
+  overlay.hidden = false;
+}
+function checkSave(text) {
+  const got = readSave(text);
+  if (got.error) { loadProblem(got.error); return; }
+  const H = got.data['dtr-hamlet'];
+  const when = got.at && !Number.isNaN(Date.parse(got.at)) ? new Date(got.at).toLocaleString() : 'an unknown time';
+  const run = got.data['dtr-run'];
+  const lines = [
+    `Saved ${when}${got.build ? `, by build ${got.build}` : ''}.`,
+    H ? `Hamlet level ${levelOf(H).lv}, ${H.renown || 0} renown, ${H.runs || 0} ${H.runs === 1 ? 'year' : 'years'} begun, ${H.years || 0} held, ${Object.keys(H.deeds || {}).length} deeds.` : 'No hamlet in this save.',
+    run ? `A year in hand: ${(() => { try { return runLabel(run); } catch { return SEASONS[Math.min(run.season || 0, SEASONS.length - 1)].name; } })()}.` : 'No year in hand.',
+  ];
+  const back = () => showSettings(settingsBack || showTitle);
+  overlay.replaceChildren(dialog({ cls: 'loadpanel', kicker: 'Load from a file', title: 'Replace this device\'s progress?', close: back, body: [
+    ...lines.map((t) => el('p', { class: 'gnote', text: t })),
+    el('p', { class: 'small warn', text: 'Everything saved on this device, the hamlet and any year in hand included, is replaced by what is in the file. This can\'t be undone, so save this device to a file first if you might want it back.' }),
+  ], foot: [el('div', { class: 'frow' }, [
+    el('button', { class: 'ghost', text: 'Keep mine', on: back }),
+    el('button', { class: 'danger', text: 'Replace with the file', on: () => {
+      for (const k of SAVE_KEYS) store.set(k, null);
+      for (const [k, v] of Object.entries(got.data)) store.set(k, v);
+      store.set('dtr-live', null);
+      location.reload();
+    } }),
+  ])] }));
+  overlay.hidden = false;
+}
+
 // The gear in play: settings over a paused game, and back to it after.
 const gearBtn = document.getElementById('gear');
 if (gearBtn) gearBtn.addEventListener('click', () => {
@@ -4850,4 +4958,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 
 
 // For checks in a test browser only (?debug in the address): a look at the running game.
-try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet, showHeroes, showSheet }; } catch { /* not a browser */ }
+try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet, showHeroes, showSheet, readSave, saveFileText }; } catch { /* not a browser */ }
