@@ -7,7 +7,7 @@ import {
   pickOffer, totalEnemies, isSpot, EXTRA_SPOTS,
   snapshot, restore, SEASON_SPOTS, pullDown, pullDownRefund, SPELLS, castSpell, spellReady, spellLeft, canGoOn, goOn, nightSeason, DIFFS, diffOf, setDiff,
   ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
-  BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, SIDE_REWARD, changeDiff, tapFind, combosOf, combosAt, COMBOS,
+  MASTER_COST, BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, SIDE_REWARD, changeDiff, tapFind, combosOf, combosAt, COMBOS,
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
   HERO_RANKS, heroRankOf, setHeroRanks, RANK_SEASON_XP,
 } from './game.js';
@@ -286,7 +286,7 @@ function showGuide() {
         el('p', { class: 'gline', text: `${d.blurb}. ${how} Reach: ${reachWord(d.range)}.` }),
         el('p', { class: 'gline', text: `Upgrade: ${d.upgrade.name}, ${d.upgrade.cost} crowns. ${d.upgrade.blurb}.` }),
         el('p', { class: 'gline', text: `Master, choose one path ${MASTER_FROM ? 'from Goldturn on' : 'any time'}:` }),
-        ...d.masters.map((m) => el('p', { class: 'gline path', text: `${m.name}, ${m.cost} crowns. ${m.blurb}.` })),
+        ...d.masters.map((m) => el('p', { class: 'gline path', text: `${m.name}, ${Math.round(m.cost * MASTER_COST)} crowns. ${m.blurb}.` })),
         ...(where ? [el('p', { class: 'gline where', text: where })] : []),
       ]),
     ]);
@@ -294,10 +294,23 @@ function showGuide() {
   guide.replaceChildren(dialog({ cls: 'guidepanel', title: 'The towers', close: hideGuide, body: [
     el('button', { class: 'btn gold treebtn', text: 'See the growth tree', on: () => { guide.hidden = true; showTree(() => { overlay.hidden = true; setPaused(pausedBeforeGuide); }); } }),
     el('p', { class: 'gnote', text: 'Tap a ring, then a tower, to see its reach before you build. A gold arrow over a tower means you can afford its next upgrade; a faint one means not yet.' }),
+    comboBook(),
     ...rows,
     ...(finePointer() ? [el('div', { class: 'keys' }, [el('p', { class: 'gname', text: 'Keys' }), ...KEYS.map(([key, what]) => el('p', { class: 'keyrow' }, [el('kbd', { text: key }), el('span', { text: what })]))])] : []),
   ], foot: [el('button', { class: 'primary', text: 'Back to the road', on: hideGuide })] }));
   guide.hidden = false;
+}
+// The combos found so far, and a blank slot for each one still to find, with no hint of what it is.
+function comboBook() {
+  const got = HAM.combos || {};
+  const n = COMBOS.filter((cb) => got[cb.id]).length;
+  return el('div', { class: 'combobook' }, [
+    el('p', { class: 'gname', text: `Combos found: ${n} of ${COMBOS.length}` }),
+    el('p', { class: 'gline', text: 'Some towers help each other when they stand close together. Each pair you find is kept here.' }),
+    el('div', { class: 'cbgrid' }, COMBOS.map((cb) => got[cb.id]
+      ? el('div', { class: 'cbslot found' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('div', {}, [el('p', { class: 'cbname', text: cb.name }), el('p', { class: 'cbpair', text: `${TOWERS[cb.a].name} with ${TOWERS[cb.b].name.toLowerCase()}` }), el('p', { class: 'cbblurb', text: cb.blurb + '.' })])])
+      : el('div', { class: 'cbslot unknown', 'aria-label': 'A combo not found yet' }, [el('span', { class: 'cbq', text: '?' }), el('p', { class: 'cbname', text: 'Not found yet' })]))),
+  ]);
 }
 const finePointer = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: fine)').matches;
 function hideGuide() {
@@ -714,6 +727,9 @@ function renderPop() {
     if (waits.length) Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 120))]).then(swap); else swap();
   }
 }
+// Combos a tower built here would form, only those already found: the rest stay a surprise
+// until the towers stand together.
+const knownCombosAt = (c, r, kind) => combosAt(S, c, r, kind).filter((cb) => (HAM.combos || {})[cb.id]);
 function buildPop(ring, card) {
   if (selected.cell) {
     const [c, r] = selected.cell;
@@ -724,8 +740,11 @@ function buildPop(ring, card) {
       const ok = canBuild(S, c, r, kind);
       const cost = towerCost(S, kind);
       const picked = kind === pick;
+      // A combo you have found, ready to form here: its mark on the button (v0.54, Eric 24 Dec).
+      const known = knownCombosAt(c, r, kind);
       ring.append(ringButton('opt tile' + (ok ? '' : ' off') + (picked ? ' picked' : ''), -90 + (360 * i) / kinds.length, [
         icon(kind),
+        ...(known.length ? [el('img', { class: 'rcombo', src: 'art/ui-combo.webp', alt: '' })] : []),
         el('span', { class: 'oname', text: def.name }),
         picked && ok ? el('span', { class: 'rok', 'aria-hidden': 'true' }) : price(cost || 'Free', ok),
       ], () => {
@@ -740,7 +759,7 @@ function buildPop(ring, card) {
         el('p', { class: 'otitle', text: TOWERS[pick].name }),
         el('p', { class: 'oblurb', text: TOWERS[pick].blurb + '.' }),
         statBars(pick, null, stats({ kind: pick, level: 1 }, S)),
-        ...combosAt(S, c, r, pick).map((cb) => el('p', { class: 'ocombo' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('span', { text: `Combo here: ${cb.name}. ${cb.blurb}.` })])),
+        ...knownCombosAt(c, r, pick).map((cb) => el('p', { class: 'ocombo' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('span', { text: `Combo here: ${cb.name}. ${cb.blurb}.` })])),
         el('p', { class: 'ohint' + (ok ? ' go' : ' short'), text: ok ? 'Tap it again to build.' : `You need ${towerCost(S, pick) - S.crowns} more crowns.` }),
       );
     } else {
@@ -1243,7 +1262,7 @@ function showSeasonEnd(back = false) {
   const go = () => { nextSeason(S, roadPick); persist(); scene(roadPick === 'main' ? SEASON_SCENES[S.season] : roadPick, () => { overlay.hidden = true; renderSheet(); }); };
   const nx = nextSn(roadPick);
   // The fork: one card per road, a tap picks it, the pinned button goes.
-  const fork = ways.length > 1 ? [
+  const fork = ways.length > 1 ? [el('div', { class: 'forkwrap' }, [forkMiniMap(ways), el('div', { class: 'forkside' }, [
     el('div', { class: 'forkhead' }, [
       el('span', { text: 'The road forks. Which way?' }),
       el('button', { class: 'forkmap', on: () => { showMap.kept = false; showMap(() => showSeasonEnd(true), { fork: ways }); } }, [el('img', { src: 'art/ui-md-map.webp', alt: '' }), el('span', { text: 'See the map' })]),
@@ -1260,7 +1279,7 @@ function showSeasonEnd(back = false) {
         ...(boss ? [el('span', { class: 'fboss', text: 'Boss: ' + ENEMIES[boss].name })] : []),
       ]);
     })),
-  ] : [];
+  ])])] : [];
   overlay.replaceChildren(dialog({
     cls: 'seasonend fit', kicker: `${held.name} is over`, title: `${held.name} holds`, close: () => { overlay.hidden = true; renderSheet(); },
     body: [
@@ -1283,6 +1302,42 @@ function showSeasonEnd(back = false) {
   countUp();
 }
 
+// The map beside the fork (v0.54, Eric 24 Dec: he wants to see the map while he picks): the year's
+// road so far, where you stand, and each way ahead glowing, the picked one brightest. A tap on a
+// way picks it; the full map is one more tap away.
+function forkMiniMap(ways) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const sv = (tag, attrs = {}, kids = []) => { const n = document.createElementNS ? document.createElementNS(NS, tag) : document.createElement(tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); for (const k of kids) n.append(k); return n; };
+  const here = S.stage || 's' + S.season;
+  const route = ['hamlet', ...(S.route && S.route.length ? (S.route[0] === 's0' ? S.route : ['s0', ...S.route]) : ['s0'])];
+  const idOf = (w) => (w === 'main' ? 's' + (S.season + 1) : w);
+  const line = (a, b, cls) => { if (!MAP_AT[a] || !MAP_AT[b]) return null; const [x1, y1] = MAP_AT[a], [x2, y2] = MAP_AT[b]; const mx = (x1 + x2) / 2 + (y2 - y1) * 0.15, my = (y1 + y2) / 2 - (x2 - x1) * 0.15; return sv('path', { d: `M${x1} ${y1} Q${mx} ${my} ${x2} ${y2}`, class: cls }); };
+  // Framed on where you stand and the ways ahead, so the little map shows them large.
+  const pts = [here, ...ways.map(idOf)].map((id) => MAP_AT[id]).filter(Boolean);
+  let x0 = Math.min(...pts.map((p) => p[0])) - 60, x1 = Math.max(...pts.map((p) => p[0])) + 60, y0 = Math.min(...pts.map((p) => p[1])) - 50, y1 = Math.max(...pts.map((p) => p[1])) + 60;
+  const wv = Math.max(200, x1 - x0), hv = Math.max(wv * 1.0, y1 - y0);
+  x0 = Math.max(0, Math.min(360 - wv, (x0 + x1) / 2 - wv / 2)); y0 = Math.max(0, Math.min(520 - hv, (y0 + y1) / 2 - hv / 2));
+  const svg = sv('svg', { viewBox: `${Math.round(x0)} ${Math.round(y0)} ${Math.round(Math.min(360, wv))} ${Math.round(Math.min(520, hv))}`, class: 'mapsvg forkmini', role: 'img', 'aria-label': 'The ways ahead on the map' });
+  svg.append(sv('rect', { x: 0, y: 0, width: 360, height: 520, class: 'mparch' }), sv('image', { href: 'art/dtr-map.webp', x: -80, y: 0, width: 520, height: 520, preserveAspectRatio: 'xMidYMid slice' }), sv('rect', { x: 0, y: 0, width: 360, height: 520, class: 'mveil' }));
+  for (const [a, b] of [['hamlet', 's0'], ['s0', 's1'], ['s1', 's2'], ['s2', 's3']]) { const l = line(a, b, 'mroad'); if (l) svg.append(l); }
+  for (let i = 1; i < route.length; i++) { const l = line(route[i - 1], route[i], 'mtaken'); if (l) svg.append(l); }
+  for (const w of ways) { const l = line(here, idOf(w), 'mforkway' + (w === roadPick ? ' on' : '')); if (l) svg.append(l); }
+  const places = mapPlaces();
+  const dot = (id, cls, r, label, on) => {
+    if (!MAP_AT[id]) return;
+    const [x, y] = MAP_AT[id], p = places.find((q) => q.id === id);
+    const g = sv('g', { class: 'mnode ' + cls, ...(on ? { role: 'button', tabindex: '0', 'aria-label': label } : {}) });
+    const clip = `fm-${id}`;
+    g.append(sv('clipPath', { id: clip }, [sv('circle', { cx: x, cy: y, r: r - 2 })]), sv('circle', { cx: x, cy: y, r: r + 3, class: 'mring' }));
+    if (p) g.append(sv('image', { href: `art/${placeArt(p)}.webp`, x: x - r, y: y - r, width: r * 2, height: r * 2, 'clip-path': `url(#${clip})`, preserveAspectRatio: 'xMidYMid slice' }));
+    g.append(sv('text', { x, y: y + r + 16, class: 'mname' }, [label]));
+    if (on && g.addEventListener) { g.addEventListener('click', on); g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') on(); }); }
+    svg.append(g);
+  };
+  dot(here, 'here on', 22, 'You are here');
+  for (const w of ways) dot(idOf(w), 'forkopt' + (w === roadPick ? ' on picked' : ''), 26, roadName(S, w), () => { roadPick = w; showSeasonEnd(true); });
+  return el('button', { class: 'forkmapbox', 'aria-label': 'Open the full map', on: (ev) => { if (ev && ev.target && ev.target.closest && ev.target.closest('.forkopt')) return; showMap.kept = false; showMap(() => showSeasonEnd(true), { fork: ways }); } }, [svg, el('span', { class: 'fmhint', text: 'Tap a way to pick it' })]);
+}
 // The stars this season won, popping in one by one, with what earns them.
 function seasonStars() {
   const n = (S.stars || [])[S.season] || 0;
@@ -2249,7 +2304,7 @@ function showTree(back) {
       return { name: `Mastery: ${m.name}`, cost: Math.round(m.cost * MASTERY.share), blurb: MASTERY.blurb, art: `${kind}3${step === 4 ? 'a' : 'b'}`, t: { kind, level: 4, path: step - 4 }, label: 'Mastery', mastery: true };
     }
     const m = d.masters[step - 2];
-    return { name: m.name, cost: m.cost, blurb: m.blurb, art: `${kind}3${step === 2 ? 'a' : 'b'}`, t: { kind, level: 3, path: step - 2 }, label: `Master, path ${step === 2 ? 'one' : 'two'}` };
+    return { name: m.name, cost: Math.round(m.cost * MASTER_COST), blurb: m.blurb, art: `${kind}3${step === 2 ? 'a' : 'b'}`, t: { kind, level: 3, path: step - 2 }, label: `Master, path ${step === 2 ? 'one' : 'two'}` };
   };
   const mnode = (kind, step) => {
     const st = stepOf(kind, step), on = treePick.kind === kind && treePick.step === step;
@@ -2721,7 +2776,7 @@ function roadPath(target, pts) {
   target.lineTo(...pts[pts.length - 1]);
 }
 function drawBackground() {
-  const want = [S.road.length, S.season, S.wave, S.phase === 'road', vw, vh, dpr, scale, offX, offY, turned, [...S.spots].join(';')].join('|');
+  const want = [S.road.length, S.fork ? S.fork.i + '-' + S.fork.j : '', S.season, S.wave, S.phase === 'road', vw, vh, dpr, scale, offX, offY, turned, [...S.spots].join(';')].join('|');
   if (want === bgKey && bg) return;
   bgKey = want;
   prepBudget = 1e9; // the ground is drawn once and kept, so every picture on it is made exactly
@@ -2780,6 +2835,7 @@ function drawBackground() {
   }
 
   drawRoad(g);
+  if (S.fork) drawRoad(g, S.fork.alt.pts); // the second way round a fork (v0.54)
 
   // Trees on a few squares that hold nothing else, cottages by the hearth, and the forest
   // closing in thick beyond the board's squares.
@@ -2868,8 +2924,7 @@ function dirtTexture() {
   dirtTex = cv;
   return cv;
 }
-function drawRoad(g) {
-  const pts = roadPoints();
+function drawRoad(g, pts = roadPoints()) {
   if (pts.length < 2) return;
   const stroke = (w, style, alpha = 1) => {
     g.save(); g.globalAlpha = alpha;
@@ -3559,6 +3614,7 @@ const LOOK = {
   hound: { r: 7, body: '#6f716b', dark: '#3e403b', eyes: '#d8e05a', hound: true }, // lean grey, yellow eyes
   mender: { r: 9, body: '#8e978a', dark: '#5c6558', eyes: '#cfe8c0', hood: '#5f6b5a' }, // grey-green hood, pale eyes
   ironclad: { r: 11, body: '#3d4650', dark: '#232a31', eyes: '#d24a3a', helm: '#6a7a88' }, // hydrium plate
+  shade: { r: 9, body: '#6c6488', dark: '#3e3854', eyes: '#d9c8ff', hood: '#4a4266' }, // a violet-grey hood, pale eyes (v0.54)
 };
 // Wither hounds: a low grey body, long head, legs going like a clock wound too tight.
 function drawHound(e, t) {
@@ -3729,6 +3785,15 @@ function figure(e, t) {
 }
 function drawEnemy(e, t) {
   if (e.under > 0) return; // a burrowed Auger shows only as its mound
+  // A Wither shade (v0.54) is a faint shimmer until something sees it, then it shows, ringed in violet.
+  if (ENEMIES[e.type].veil && !e._veilDraw) {
+    ctx.save();
+    ctx.globalAlpha = e.seen ? 0.9 : 0.16 + 0.07 * Math.sin(t * 5 + e.bob);
+    e._veilDraw = true;
+    try { drawEnemy(e, t); } finally { e._veilDraw = false; ctx.restore(); }
+    if (e.seen) { ctx.save(); ctx.strokeStyle = 'rgba(190,150,255,0.85)'; ctx.lineWidth = 1.6; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(e.x, e.y, 14, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+    return;
+  }
   if (figure(e, t)) return;
   if (e.type === 'deserter' && ready('ic-raider')) {
     const bob = Math.sin(t * 10 + e.bob) * (e.stun > 0 ? 0 : 1.2);
@@ -4039,10 +4104,15 @@ function checkCombos() {
     const k = cb.id + ':' + [t.c, t.r, cb.mate.c, cb.mate.r].join(',');
     const k2 = cb.id + ':' + [cb.mate.c, cb.mate.r, t.c, t.r].join(',');
     if (!comboSeen.has(k) && !comboSeen.has(k2) && t.kind === cb.a) {
-      S.texts.push({ x: (t.x + cb.mate.x) / 2, y: (t.y + cb.mate.y) / 2 - 30, text: 'Combo: ' + cb.name, t: 0, big: true });
+      const first = !(HAM.combos || {})[cb.id];
+      S.texts.push({ x: (t.x + cb.mate.x) / 2, y: (t.y + cb.mate.y) / 2 - 30, text: (first ? 'New combo: ' : 'Combo: ') + cb.name, t: 0, big: true });
       sound.play && sound.play('levelup');
     }
   }
+  // Every combo once seen goes in the guidebook's list for good (v0.54, Eric 24 Dec).
+  let added = false;
+  for (const k of now) { const id = k.split(':')[0]; if (!(HAM.combos ||= {})[id]) { HAM.combos[id] = true; added = true; } }
+  if (added) store.set(HAMLET_KEY, HAM);
   comboSeen = now;
 }
 
@@ -4464,7 +4534,7 @@ function foeBadge(type, cx, cy, r) {
     return;
   }
   ctx.translate(cx, cy + 4); ctx.scale(0.7, 0.7);
-  drawEnemy({ type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0 }, 0);
+  drawEnemy({ type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0, seen: true }, 0);
 }
 function plaqueWave() {
   if (!overlay.hidden || paused && S.phase === 'wave') return null;
@@ -4600,6 +4670,7 @@ const FOES = {
   hound: { line: 'Dogs from the grey country, thin as rope. They come in a rush, a dozen at a time.', tip: 'Fast and frail: signal bursts and ember rain catch the whole pack.' },
   mender: { line: 'Hooded, quiet, walking among the others. Where it passes, wounds close.', tip: 'Every second or two it mends the foes near it. Frail itself: catch it early, before the crowd around it.' },
   ironclad: { line: "Plate of hydrium, like Vile's own, on someone who was a farmer once.", tip: 'Armour 4: light arrows barely scratch it. Bolts pierce it and fire burns through.' },
+  shade: { line: 'Something the Wither left on the road: you see the grass bend, and then nothing.', tip: 'Unseen until it is close to a tower or your hero, or in a lamplighter\'s light. Signal bursts and spells hit it anyway, and a hit shows it for a few seconds.' },
 };
 HAM.seen = HAM.seen || {};
 const brokenArt = {};
@@ -4625,7 +4696,7 @@ function portrait(type, size = 64) {
     const boss = ENEMIES[type].boss;
     const k = (size / 40) * (boss ? 0.8 : 1.15) * d;
     g.setTransform(k, 0, 0, k, (size / 2) * d, size * 0.6 * d);
-    drawEnemy({ type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0 }, 0);
+    drawEnemy({ type, x: 0, y: 0, hp: 1, maxHp: 1, stun: 0, hit: 0, bob: 0, air: 0, d: 0, seen: true }, 0);
   } catch { /* a picture is nice, not needed */ } finally { ctx = was; }
   return c;
 }

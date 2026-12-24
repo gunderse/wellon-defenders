@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.53.0';
+export const VERSION = '0.54.0';
 export const W = 360;
 export const H = 640;
 
@@ -90,7 +90,10 @@ export const MASTER_FROM = 1;
 // Mastery: a fourth level on top of either master path, from Ironmonth on (MASTERY_FROM).
 // One for every tower and path, at 60% of the master's price. Numbers are drafts.
 export const MASTERY_FROM = 2;
-export const MASTERY = { name: 'Mastery', share: 0.6, dmg: 0.25, range: 0.1, rate: 0.1, aura: 0.1, slow: 0.08, men: 0.3,
+// v0.54 (Eric, 24 Dec: fully upgrading a few towers beat building many): master paths cost 15% more
+// and mastery three quarters of the master's price, up from three fifths. Drafts.
+export const MASTER_COST = 1.15;
+export const MASTERY = { name: 'Mastery', share: 0.75, dmg: 0.25, range: 0.1, rate: 0.1, aura: 0.1, slow: 0.08, men: 0.3,
   blurb: 'Its crew know every trick now: a quarter harder, a tenth further and a tenth faster' };
 export const masteryOf = (t) => (t.level > 2 ? { name: `Mastery: ${TOWERS[t.kind].masters[t.path || 0].name}`, cost: Math.round(TOWERS[t.kind].masters[t.path || 0].cost * MASTERY.share), blurb: MASTERY.blurb, mastery: true } : null);
 
@@ -115,10 +118,10 @@ export function useAbility(S, t) {
   const inReach = S.enemies.filter((e) => !e.dead && Math.hypot(e.x - t.x, e.y - t.y) <= d.range);
   if (t.kind === 'watch') {
     if (!inReach.length) return false;
-    for (const e of [...inReach].sort((a, b) => b.d - a.d).slice(0, 5)) S.shots.push({ x: t.x, y: t.y - 10, px: t.x, py: t.y - 10, target: e, damage: d.damage * 2, pierce: d.pierce, burn: d.burn, by: t });
+    for (const e of [...inReach].filter((x) => !unseen(x)).sort((a, b) => b.d - a.d).slice(0, 5)) S.shots.push({ x: t.x, y: t.y - 10, px: t.x, py: t.y - 10, target: e, damage: d.damage * 2, pierce: d.pierce, burn: d.burn, by: t });
   } else if (t.kind === 'signal') {
     if (!inReach.length) return false;
-    for (const e of inReach) e.stun = Math.max(e.stun, ENEMIES[e.type].boss ? 1 : 3 * k);
+    for (const e of inReach) stunFoe(e, ENEMIES[e.type].boss ? 1 : 3 * k);
   } else if (t.kind === 'ballista') {
     if (!inReach.length) return false;
     const e = inReach.reduce((a, b) => (b.hp > a.hp ? b : a));
@@ -264,7 +267,7 @@ export function heroSkill(S) {
     const boss = ENEMIES[e.type].boss;
     damage(S, e, sk.burst * mul * (boss ? 0.5 : 1) * (1 + ((S.tal || {}).heroStr || 0)), 0, h);
     if (sk.slow && !e.dead) e.chill = { slow: sk.slow, time: sk.time };
-    if (sk.stun && !e.dead) e.stun = Math.max(e.stun, sk.stun * (ENEMIES[e.type].stunMul || 1));
+    if (sk.stun && !e.dead) stunFoe(e, sk.stun * (ENEMIES[e.type].stunMul || 1));
     if (sk.loot) { S.crowns += sk.loot; looted += sk.loot; }
   }
   if (looted) S.texts.push({ x: h.x, y: h.y - 30, text: '+' + looted, t: 0, coin: true });
@@ -295,7 +298,7 @@ function cameoStep(S, dt) {
         damage(S, e, Math.max(sk.burst, 14) * mul * CAMEO.share * (boss ? 0.5 : 1), 0, null);
         if (e.dead) felled++;
         if (!e.dead) {
-          if (sk.stun) e.stun = Math.max(e.stun, sk.stun * (ENEMIES[e.type].stunMul || 1));
+          if (sk.stun) stunFoe(e, sk.stun * (ENEMIES[e.type].stunMul || 1));
           if (sk.slow) e.chill = { slow: sk.slow, time: Math.max(2, sk.time || 0) };
         }
       }
@@ -331,7 +334,7 @@ function heroShoot(S, dt) {
   h.cool = (h.cool || 0) - dt;
   if (h.cool > 0) return;
   if (S.enemies.some((e) => !e.dead && e.heldBy === h && e.held)) return; // sword out, bow down
-  const inRange = S.enemies.filter((e) => !e.dead && Math.hypot(e.x - h.x, e.y - h.y) <= hs.shoot.range);
+  const inRange = S.enemies.filter((e) => !e.dead && !unseen(e) && Math.hypot(e.x - h.x, e.y - h.y) <= hs.shoot.range);
   if (!inRange.length) return;
   const target = inRange.reduce((a, b) => (b.d > a.d ? b : a));
   S.shots.push({ x: h.x, y: h.y - 16, px: h.x, py: h.y - 16, target, damage: hs.shoot.damage, pierce: 0, by: h });
@@ -419,7 +422,14 @@ Object.assign(ENEMIES, {
   hound: { name: 'Wither hound', plural: 'Wither hounds', hp: 8, speed: 66, reward: 3, harm: 1, blow: 3 },
   mender: { name: 'Grey mender', plural: 'grey menders', hp: 26, speed: 25, reward: 10, harm: 1, heals: { every: 1.8, share: 0.05, radius: 50 } },
   ironclad: { name: 'Ironclad', plural: 'ironclads', hp: 46, speed: 21, reward: 15, harm: 2, armor: 4, stunMul: 0.7, blow: 10 },
+  // Wither shades (v0.54, Eric 24 Dec asked for invisible foes; name and numbers are drafts): unseen
+  // on the road. Towers can aim at one only while it is seen: in a lamplighter's light, close to the
+  // hero, close to a tower (SHADE_SEEN), or for a few seconds after a signal burst or a spell hits it.
+  // Bursts, fire and spells that strike an area hit them seen or not.
+  shade: { name: 'Wither shade', plural: 'Wither shades', hp: 20, speed: 36, reward: 9, harm: 1, veil: true },
 });
+export const SHADE_SEEN = { tower: 46, hero: 80, after: 3 };
+export const unseen = (e) => !!(ENEMIES[e.type].veil && !e.seen);
 ENEMIES.processed.plural = 'Processed';
 ENEMIES.deserter.plural = 'deserters';
 
@@ -458,9 +468,9 @@ export const SEASONS = [
     name: 'Ironmonth',
     waves: [
       { groups: [['processed', 16, 0.9, 0], ['golem', 3, 4, 6]] },
-      { groups: [['auger', 10, 1.1, 0], ['golem', 5, 3, 4], ['processed', 12, 0.9, 8]] },
+      { groups: [['auger', 10, 1.1, 0], ['golem', 5, 3, 4], ['processed', 12, 0.9, 8], ['shade', 4, 2.2, 6]] },
       { groups: [['deserter', 10, 1.0, 0], ['golem', 5, 2.6, 3], ['ironclad', 2, 4, 6], ['processed', 12, 0.8, 8], ['mender', 2, 4, 10]] },
-      { groups: [['processed', 20, 0.7, 0], ['golem', 6, 2.2, 2], ['ironclad', 3, 3.5, 5], ['hound', 8, 0.45, 8], ['auger', 10, 1.0, 11]] },
+      { groups: [['processed', 20, 0.7, 0], ['golem', 6, 2.2, 2], ['ironclad', 3, 3.5, 5], ['shade', 6, 1.6, 6], ['hound', 8, 0.45, 8], ['auger', 10, 1.0, 11]] },
       { boss: 'dreid', groups: [['golem', 4, 2, 0], ['dreid', 1, 0, 6], ['processed', 16, 0.8, 8]] },
     ],
     hpMul: 2.8,
@@ -475,9 +485,9 @@ export const SEASONS = [
     waves: [
       { groups: [['processed', 20, 0.8, 0], ['auger', 10, 1.0, 4]] },
       { groups: [['golem', 6, 2, 0], ['ironclad', 3, 3, 2], ['deserter', 10, 1.0, 4], ['processed', 12, 0.8, 8], ['mender', 3, 3.5, 9]] },
-      { groups: [['auger', 16, 0.8, 0], ['golem', 8, 2, 4], ['processed', 16, 0.7, 8]] },
+      { groups: [['auger', 16, 0.8, 0], ['golem', 8, 2, 4], ['shade', 8, 1.4, 6], ['processed', 16, 0.7, 8]] },
       { groups: [['processed', 24, 0.6, 0], ['golem', 8, 1.8, 2], ['ironclad', 4, 2.6, 5], ['hound', 10, 0.4, 7], ['auger', 12, 0.8, 9], ['mender', 3, 3.5, 11], ['deserter', 8, 1.0, 14]] },
-      { boss: 'vile', groups: [['golem', 6, 1.8, 0], ['vile', 1, 0, 8], ['auger', 12, 0.9, 10], ['processed', 20, 0.7, 12]] },
+      { boss: 'vile', groups: [['golem', 6, 1.8, 0], ['vile', 1, 0, 8], ['shade', 6, 1.5, 9], ['auger', 12, 0.9, 10], ['processed', 20, 0.7, 12]] },
     ],
     hpMul: 5.4,
     growth: 0.7,
@@ -606,9 +616,10 @@ export const DIFFS = {
   gentle: { name: 'Gentle', hp: 0.7, hpBy: [0.7, 0.68, 0.66, 0.58], // Deepcold eased: balance bots 20 Dec lost a third of gentle years there
     embers: 5, crowns: 40, earn: 0.75, blurb: 'Weaker foes, a bigger hearth, more crowns. The hamlet gets three quarters.' },
   // v0.52.0: tougher through the first three seasons (Eric, 21 Dec: Steady felt too easy with a hero).
-  steady: { name: 'Steady', hp: 1.15, hpBy: [1.3, 1.2, 1.25, 1.1], embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
+  steady: { name: 'Steady', hp: 1.15, hpBy: [1.3, 1.2, 1.42, 1.24], // v0.54: Ironmonth and Deepcold tougher (Eric, 24 Dec: too easy from Ironmonth on)
+    embers: 0, crowns: 0, earn: 1, blurb: 'The year as it was made.' },
   // Hard grows harder through the year, so Greenrise is a fair start and Deepcold a real test.
-  hard: { name: 'Hard', hp: 1.3, hpBy: [1.42, 1.28, 1.32, 1.38], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
+  hard: { name: 'Hard', hp: 1.3, hpBy: [1.42, 1.28, 1.5, 1.48], embers: -2, crowns: 0, earn: 1.5, blurb: 'A smaller hearth and tougher foes all year. The hamlet gets half as much again.' },
 };
 export const diffOf = (S) => DIFFS[S.diff] || DIFFS.steady;
 export const hpMulOf = (S) => { const d = diffOf(S); return d.hpBy ? d.hpBy[Math.min(S.season, d.hpBy.length - 1)] : d.hp; };
@@ -892,6 +903,7 @@ function stageRoad(S) {
   const phase = S.phase;
   finishRoad(S, false);
   S.phase = phase;
+  if (st.look >= FORK_FROM) setFork(S); else S.fork = null;
 }
 // A stage's own rules, put on a run and (for a fork in the year) taken off again later.
 function applyStageRules(S, r, year = false) {
@@ -987,7 +999,9 @@ function setRoadFor(S, season) {
   const phase = S.phase;
   finishRoad(S, false);
   S.phase = phase;
+  if (season >= FORK_FROM) setFork(S); else S.fork = null;
 }
+export const FORK_FROM = 1; // Goldturn
 // Good places to build beside a road: squares with the most road near them, never two side by side.
 export function pickSpots(roadSet, n, taken = new Set()) {
   const road = [...roadSet].map((k) => k.split(',').map(Number));
@@ -1116,6 +1130,81 @@ function finishRoad(S, paid = true) {
   if (paid) S.events.push({ type: 'roaddone' });
 }
 
+// Forks in the road (v0.54, Eric 24 Dec: "it's hard to know which path each enemy will take").
+// From Goldturn on, one straight stretch of the road gets a second way round, two squares to one
+// side, with grass between the two. Each foe picks a way as it walks in. Where the fork is, and that
+// it comes from Goldturn on, are Claude's drafts.
+// A foe on the far way still counts its progress along the main road (so aims, the hearth and the
+// tests are unchanged); only where it stands, and how fast that progress goes, differ.
+function polyline(pts) {
+  const segs = [];
+  let len = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+    const l = Math.hypot(x2 - x1, y2 - y1);
+    segs.push({ x1, y1, x2, y2, len: l, start: len });
+    len += l;
+  }
+  return { pts, segs, len };
+}
+function alongAt(path, d) {
+  for (const s of path.segs) {
+    if (d <= s.start + s.len) { const t = (d - s.start) / (s.len || 1); return [s.x1 + (s.x2 - s.x1) * t, s.y1 + (s.y2 - s.y1) * t]; }
+  }
+  const last = path.segs[path.segs.length - 1];
+  return [last.x2, last.y2];
+}
+export function findFork(road, roadSet) {
+  const inBoard = (c, r) => c >= 0 && c < COLS && r >= 1 && r < ROWS;
+  const n = road.length;
+  let best = null;
+  for (let i = Math.floor(n * 0.2); i < Math.floor(n * 0.8); i++) {
+    for (let len = 5; len >= 3; len--) {
+      const j = i + len;
+      if (j >= n - 2) continue;
+      const [c0, r0] = road[i], [c1, r1] = road[j];
+      const vert = c0 === c1 && Math.abs(r1 - r0) === len, horiz = r0 === r1 && Math.abs(c1 - c0) === len;
+      if (!vert && !horiz) continue;
+      let straight = true;
+      for (let k = i; k <= j; k++) if (vert ? road[k][0] !== c0 : road[k][1] !== r0) straight = false;
+      if (!straight) continue;
+      for (const side of [1, -1]) {
+        const cells = [];
+        const at = (a, b) => (vert ? [c0 + a * side, b] : [b, r0 + a * side]);
+        const s0 = vert ? r0 : c0, s1 = vert ? r1 : c1, st = Math.sign(s1 - s0);
+        cells.push(at(1, s0), at(2, s0));
+        for (let b = s0 + st; b !== s1; b += st) cells.push(at(2, b));
+        cells.push(at(2, s1), at(1, s1));
+        const mine = new Set(cells.map(([c, r]) => key(c, r)));
+        const ok = cells.every(([c, r]) => inBoard(c, r) && !roadSet.has(key(c, r)) && !isHearth(c, r)
+          // The far way touches the road only where it leaves and rejoins it.
+          && [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dc, dr]) => { const k2 = key(c + dc, r + dr); return !roadSet.has(k2) || k2 === key(c0, r0) || k2 === key(c1, r1) || mine.has(k2) || (vert ? c + dc === c0 : r + dr === r0); }));
+        if (!ok) continue;
+        // Keep a square of grass all round the far way's outer side from other road too.
+        const score = len * 10 - Math.abs(i + len / 2 - n / 2);
+        if (!best || score > best.score) best = { i, j, cells, score };
+      }
+      if (best && best.i === i) break;
+    }
+  }
+  return best;
+}
+function setFork(S) {
+  S.fork = null;
+  const f = findFork(S.road, S.roadSet);
+  if (!f) return;
+  const ctr = (k) => S.path.pts[k + 1]; // road tile k's centre on the path (pts[0] is beyond the gate)
+  const alt = polyline([ctr(f.i), ...f.cells.map(([c, r]) => cellCenter(c, r)), ctr(f.j)]);
+  const dA = S.path.segs[f.i].start + S.path.segs[f.i].len, dB = S.path.segs[f.j].start + S.path.segs[f.j].len;
+  S.fork = { i: f.i, j: f.j, cells: f.cells, alt, dA, dB };
+  for (const [c, r] of f.cells) S.roadSet.add(key(c, r));
+}
+export const onFork = (S, e) => !!(e.alt && S.fork && e.d > S.fork.dA && e.d < S.fork.dB);
+export function foePoint(S, e) {
+  if (!onFork(S, e)) return pointAt(S, e.d);
+  const f = S.fork;
+  return alongAt(f.alt, ((e.d - f.dA) / (f.dB - f.dA)) * f.alt.len);
+}
 export function pointAt(S, d) {
   for (const s of S.path.segs) {
     if (d <= s.start + s.len) {
@@ -1236,7 +1325,7 @@ export function nextUpgrades(S, t) {
   }
   if (t.level === 2 && def.masters && S.season >= MASTER_FROM) {
     const cut = (S.tal || {}).masters || 0;
-    return cut ? def.masters.map((m) => ({ ...m, cost: Math.round(m.cost * (1 - cut)) })) : def.masters;
+    return def.masters.map((m) => ({ ...m, cost: Math.round(m.cost * MASTER_COST * (1 - cut)) }));
   }
   if (t.level === 3 && S.season >= MASTERY_FROM) {
     const m = masteryOf(t), cut = (S.tal || {}).masters || 0;
@@ -1270,6 +1359,17 @@ export function setAim(t, aim) {
   if (!AIMED[t.kind] || !AIMS[aim]) return false;
   t.aim = aim;
   return true;
+}
+// A stunned foe always gets a step in (v0.54, Eric 24 Dec: signal towers with the chant combo held
+// foes still in a loop). When a stun from a tower, a hero or a skill wears off, the foe can't be
+// stunned again for STUN_FREE seconds, so a chain of stuns can slow it but never stop it for good.
+// Stronger fixes (stuns wearing thinner each time) took too much from signal towers in the balance
+// runs. The number is a draft.
+export const STUN_FREE = 0.35;
+export function stunFoe(e, amount) {
+  if (e.free > 0) return;
+  e.stun = Math.max(e.stun, amount);
+  e.stunned = true;
 }
 export function pickTarget(t, list) {
   const score = AIMS[aimOf(t)].score;
@@ -1395,6 +1495,7 @@ function spawn(S, type, i, d = 0) {
   const hp = Math.round((def.hp * grow + (def.boss ? 0 : i * 0.4)) * hpMulOf(S) * (S.tough || 1));
   const [x, y] = pointAt(S, d);
   const e = { type, d, x, y, hp, maxHp: hp, speed: def.speed * (S.speedMul || 1), stun: 0, hit: 0, dead: false, bob: Math.random() * 6, walk: 0, air: 0, call: 0 };
+  if (S.fork && !def.boss) e.alt = rand(S) < 0.5; // which way round the fork; bosses keep to the road
   S.enemies.push(e);
   S.spawned++;
   if (def.boss) { S.boss = e; S.events.push({ type: 'bossenter' }); }
@@ -1548,6 +1649,7 @@ function soak(e, amount) {
 
 function damage(S, e, amount, pierce = 0, by = null) {
   if (e.dead) return;
+  if (ENEMIES[e.type].veil) e.seenUntil = (S.time || 0) + SHADE_SEEN.after; // a blow shows where a shade is
   const armor = Math.max(0, (ENEMIES[e.type].armor || 0) - pierce);
   amount = Math.max(1, Math.round((amount - armor) * (1 + (e.expose || 0) + (e.dug > 0 && e.dug > (S.time || 0) ? 0.3 : 0))));
   amount = Math.round(soak(e, amount));
@@ -1681,9 +1783,10 @@ export function update(S, dt) {
       burn(S, e, dt);
       if (def.boss) bossMoves(S, e, dt);
       // In a lamplighter's light: slower, and an Auger on the ground stays there.
-      let slow = 0, expose = 0;
+      let slow = 0, expose = 0, inLight = false;
       for (const [t, ld] of lamps) {
         if (Math.hypot(e.x - t.x, e.y - t.y) > ld.range) continue;
+        inLight = true;
         slow = Math.max(slow, ld.slow); expose = Math.max(expose, ld.expose || 0);
         if (S.time < (t.flareUntil || 0)) { expose = Math.max(expose, 0.5); if (e.air > 0) { e.air = 0; e.walk = 0; } }
       }
@@ -1694,15 +1797,23 @@ export function update(S, dt) {
       if (e.chill) { slow = Math.max(slow, e.chill.slow); e.chill.time -= dt; if (e.chill.time <= 0) e.chill = null; }
       e.lit = slow > 0;
       e.expose = expose;
-      if (e.stun > 0) e.stun -= dt;
+      if (def.veil) {
+        e.seen = inLight || S.time < (e.seenUntil || 0)
+          || (heroUp(S) && Math.hypot(e.x - S.hero.x, e.y - S.hero.y) <= SHADE_SEEN.hero)
+          || S.towers.some((t) => Math.hypot(e.x - t.x, e.y - t.y) <= SHADE_SEEN.tower);
+      }
+      if (e.free > 0) e.free -= dt;
+      if (e.stun > 0) { e.stun -= dt; if (e.stun <= 0 && e.stunned) { e.stunned = false; e.free = STUN_FREE; } }
       else {
         const quick = (e.dash > 0 ? 1.6 : 1) * (e.under > 0 ? 1.25 : 1) * (e.haste > S.time ? 1.3 : 1);
-        const step = e.speed * quick * (e.air > 0 ? def.hop.mul : 1) * (1 - (def.boss ? slow / 2 : slow)) * dt;
+        // On the far way round a fork the walk is longer, so progress along the road goes slower.
+        const far = onFork(S, e) ? (S.fork.dB - S.fork.dA) / S.fork.alt.len : 1;
+        const step = e.speed * quick * (e.air > 0 ? def.hop.mul : 1) * (1 - (def.boss ? slow / 2 : slow)) * dt * far;
         const was = e.d;
         e.d += step;
         // The watch holds the road: a walker reaching them stops there (bosses and fliers pass).
         e.held = false;
-        if (S.guards && S.guards.length && !def.boss && !(e.air > 0)) {
+        if (S.guards && S.guards.length && !def.boss && !(e.air > 0) && !onFork(S, e)) {
           for (const g of S.guards) {
             if (was > g.d + 0.5 || e.d < g.d) continue;
             if (e.heldBy !== g) { if (g.left <= 0) continue; g.left--; e.heldBy = g; }
@@ -1710,7 +1821,7 @@ export function update(S, dt) {
             break;
           }
         }
-        if (!e.held && posts.length && !def.boss && !(e.air > 0)) {
+        if (!e.held && posts.length && !def.boss && !(e.air > 0) && !onFork(S, e)) {
           for (const p of posts) {
             if (was > p.d + 0.5 || e.d < p.d) continue;
             if (e.heldBy !== p.t) { if (p.n >= p.cap) continue; p.n++; e.heldBy = p.t; }
@@ -1738,7 +1849,7 @@ export function update(S, dt) {
         for (let k = 0; k < def.calls.count; k++) spawn(S, def.calls.type, k, Math.max(0, e.d - 12 - k * 14));
         S.events.push({ type: 'call' });
       }
-      [e.x, e.y] = pointAt(S, e.d);
+      [e.x, e.y] = foePoint(S, e);
       if (e.d >= S.path.len && !e.dead && S.wardLeft > 0 && !def.boss) {
         // Last light: the first walker to reach the door is turned back there, and does no harm.
         e.dead = true; S.wardLeft--;
@@ -1790,7 +1901,9 @@ export function update(S, dt) {
       if (aid.power) def.damage *= 1 + aid.power;
       t.fired = Math.max(0, t.fired - dt);
       if (t.cool > 0) continue;
-      const inRange = S.enemies.filter((e) => !e.dead && Math.hypot(e.x - t.x, e.y - t.y) <= def.range);
+      const all = S.enemies.filter((e) => !e.dead && Math.hypot(e.x - t.x, e.y - t.y) <= def.range);
+      // A burst strikes everything near; the others aim, and can't aim at a shade nobody sees.
+      const inRange = t.kind === 'signal' ? all : all.filter((e) => !unseen(e));
       if (!inRange.length) continue;
       if (t.kind === 'watch') {
         const target = pickTarget(t, inRange);
@@ -1808,7 +1921,7 @@ export function update(S, dt) {
       } else if (t.kind === 'signal') {
         for (const e of inRange) {
           if (e.air > 0 && !S.buffs.nets) continue; // the burst stays on the ground
-          e.stun = Math.max(e.stun, def.stun * (ENEMIES[e.type].stunMul || 1));
+          stunFoe(e, def.stun * (ENEMIES[e.type].stunMul || 1));
           damage(S, e, def.damage, def.pierce, t);
         }
         S.fx.push({ type: 'ring', x: t.x, y: t.y, r: def.range, t: 0 });
@@ -1949,7 +2062,12 @@ function restoreRaw(snap) {
   S.buffs = { ...S.buffs, ...snap.buffs };
   S.earned = { ...S.earned, ...snap.earned };
   S.spots = new Set(snap.spots);
+  // A save from before forks (v0.54) may have a spot or tower where the second way now runs: the
+  // spot goes, and the tower is paid back in full.
+  const forkCells = new Set(S.fork ? S.fork.cells.map(([c, r]) => key(c, r)) : []);
+  for (const k of [...S.spots]) if (forkCells.has(k)) S.spots.delete(k);
   for (const [kind, c, r, level, aim, path, kills, dealt, mcost, xcost] of snap.towers) {
+    if (forkCells.has(key(c, r)) && TOWERS[kind] && Number.isInteger(level) && level >= 1 && level <= 4) { try { S.crowns += towerWorth({ kind, level, path, mcost, xcost }); } catch { /* nothing to pay back */ } continue; }
     const [x, y] = cellCenter(c, r);
     S.towers.push({ kind, c, r, x, y, cool: 0, pop: 1, fired: 0, level, ...(aim ? { aim } : {}), ...(path ? { path } : {}), kills: kills || 0, dealt: dealt || 0, ...(Number.isFinite(mcost) ? { mcost } : {}), ...(Number.isFinite(xcost) ? { xcost } : {}) });
   }

@@ -1,4 +1,4 @@
-import { DIFFS, ENEMIES, HEROES, heroRankOf, RANK_SEASON_XP } from './game.js';
+import { DIFFS, ENEMIES, HEROES, heroRankOf, RANK_SEASON_XP, COMBOS } from './game.js';
 // The hamlet between runs: what a run brings home, and what it buys for the next run.
 // Pure rules, no screen or storage, so the tests can run them.
 
@@ -176,6 +176,8 @@ export function cleanHamlet(H) {
   const n = (v, lo = 0) => (Number.isFinite(v) && v >= lo ? Math.floor(v) : lo);
   const out = { ...fresh, ...H };
   out.heldPts = Math.min(200, n(H.heldPts));
+  out.combos = {};
+  for (const cb of COMBOS) if (H.combos && H.combos[cb.id]) out.combos[cb.id] = true;
   out.heroXp = {};
   for (const k of Object.keys(HEROES)) if (H.heroXp && n(H.heroXp[k])) out.heroXp[k] = Math.min(100000, n(H.heroXp[k]));
   out.chest = n(H.chest); out.runs = n(H.runs); out.years = n(H.years); out.night = n(H.night); out.turned = n(H.turned);
