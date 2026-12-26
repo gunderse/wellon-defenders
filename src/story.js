@@ -19,7 +19,7 @@ export const SCENES = {
     title: 'Greenrise', kicker: 'The year begins', look: 'spring',
     lines: [
       ['ouldeon', 'Good evening. You have found the Far Reach, or it has found you. Either way, sit. You are the Reeve now: keeper of this road, and of this hearth. The hearth is warm, and it will need to stay that way.'],
-      ['ouldeon', 'East of here the trees have gone grey. The well water tastes of copper. The Wither does not hurry. It does not need to.'],
+      ['ouldeon', 'East of here the trees have gone gray. The well water tastes of copper. The Wither does not hurry. It does not need to.'],
       ['ouldeon', 'What comes up your road this spring were farmers once. Black eyes now, and a walk like a clock winding down. Turn them back. Do not hate them.'],
       ['erwin', "I brought the ember. Build what you need, Reeve. My hammer will hold the road while your towers go up."],
       ['ouldeon', 'And somewhere behind them, Lord Breck smells a profit. Some men always do. Begin.'],
@@ -132,7 +132,7 @@ Object.assign(SCENES, {
 // The hero you chose, halfway through each season: a side story in four lines. Drafts.
 export const HERO_MID = {
   gideon: [
-    'I watched farmers turn grey once. I ran. I am not running now.',
+    'I watched farmers turn gray once. I ran. I am not running now.',
     'The Augers nest where my people slept. When this is done, I will burn the nest.',
     'Dreid. I know that walk. I broke once in front of it. Erwin told me to keep walking.',
     'In the forest we kept one fire lit all winter. I know how to keep a fire, Reeve.',
@@ -226,7 +226,7 @@ Object.assign(SCENES, {
 // A hero's first time on your road: played the first time each is chosen. Lines are drafts, built on
 // the story bible: Gideon is the Last Forestman ("I came anyhow" is his creed). Eric 20 Dec: don't
 // mention Thenmore with Gideon; that part of his story is unfinished. Simonus's song gives listeners
-// back their memories and takes his own, but he doesn't remember his past, doesn't realise it, and
+// back their memories and takes his own, but he doesn't remember his past, doesn't realize it, and
 // doesn't understand the cost (Eric 20 Dec); only others hint at it. Erwin's mother gave him the
 // ember; she never carried it in her bare hands (Eric 20 Dec).
 // Pike Daggert is a forger, five foot two and a half, with a ship, the Wren, and a first mate, Galley.
@@ -248,7 +248,7 @@ Object.assign(SCENES, {
     lines: [
       ['ouldeon', 'A bard. Of course. Every hearth in the Reach gets one in the end, like damp.'],
       ['simonus', 'Damp does not keep time, old one. I do. Simonus, at your service. Pale lute, sweet voice, and a song for every road.'],
-      ['simonus', 'When I play, people remember who they were. Even the grey ones on your road, for a moment. Lovely, isn\'t it? Play on, I say.'],
+      ['simonus', 'When I play, people remember who they were. Even the gray ones on your road, for a moment. Lovely, isn\'t it? Play on, I say.'],
       ['ouldeon', 'He woke in a field four years ago with that lute and nothing else. He has never once wondered why. I have.'],
     ],
   },
@@ -257,7 +257,7 @@ Object.assign(SCENES, {
     lines: [
       ['ouldeon', 'Five foot two and a half. Do not mention the half.'],
       ['pike', 'Pike Daggert. I forge papers, Reeve, not swords. But a man who learned his trade on a dock knows how to hold one.'],
-      ['pike', "Send them to me three at a time. And if it gets bad, the Wren's cannon owes me a favour. Galley will see to it."],
+      ['pike', "Send them to me three at a time. And if it gets bad, the Wren's cannon owes me a favor. Galley will see to it."],
     ],
   },
   'meet-fox': {

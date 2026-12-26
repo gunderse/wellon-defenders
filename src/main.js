@@ -2,14 +2,14 @@
 import { SHEETS, ABILITY_NAMES } from './sheets.js';
 import {
   VERSION, W, H, COLS, ROWS, CELL, TOP, GATE, HEARTH, ROAD, TOWERS, ENEMIES, SEASONS, seasonOf, nextSeason, OFFERS,
-  newGame, newReplay, REPLAY_CROWNS, build, startWave, update, towerAt, canBuild, canUpgrade, upgrade, nextUpgrade, nextUpgrades, masterOf, stats, towerCost, AIMS, AIMED, aimOf, setAim, canCallEarly, callEarly, earlyBonus, MASTER_FROM, PASSIVE, POSTED, postOf, pointAt,
+  newGame, newReplay, REPLAY_CROWNS, build, startWave, update, towerAt, canBuild, canUpgrade, upgrade, nextUpgrade, nextUpgrades, masterOf, stats, towerCost, AIMS, AIMED, aimOf, setAim, canCallEarly, callEarly, earlyBonus, MASTER_FROM, PASSIVE, POSTED, postOf, pointAt, setRally, KEEP_TOWERS, COMBO_TIERS, comboTier, CAPSTONES, capNeed,
   cellAt, cellCenter, key, isHearth, nextCells, layTile, undoTile, clearRoad, tilesLeft,
   pickOffer, totalEnemies, isSpot, EXTRA_SPOTS,
   snapshot, restore, SEASON_SPOTS, pullDown, pullDownRefund, SPELLS, castSpell, spellReady, spellLeft, canGoOn, goOn, nightSeason, DIFFS, diffOf, setDiff,
   ABILITIES, hasAbility, abilityReady, abilityLeft, useAbility, CAMEO,
   MASTER_COST, BOSS_MOVES, moveOn, tapBoss, roadsAhead, roadName, SIDE_REWARD, changeDiff, tapFind, combosOf, combosAt, COMBOS,
   HEROES, HERO_ORDER, MASTERY, MASTERY_FROM, STAGES, STAGE_ORDER, CHALLENGES, newStage, heroStats, heroLevel, makeHero, moveHero, heroUp, heroSkill, heroSkillReady, heroSkillLeft,
-  HERO_RANKS, heroRankOf, setHeroRanks, RANK_SEASON_XP,
+  HERO_RANKS, heroRankOf, setHeroRanks, RANK_SEASON_XP, unseen,
 } from './game.js';
 import * as sound from './sound.js';
 import { SCENES, SPEAKERS, SEASON_SCENES, TALE_ORDER, voiceKey, BARKS, barkKey, CAMEOS, cameoKey, HELD_LINES, heldKey, CAMEO_REPLIES, replyKey, BOSS_LINES, bossLineKey, HERO_MID, midKey, HERO_PICK, pickKey } from './story.js';
@@ -40,6 +40,13 @@ const store = {
 const HAMLET_KEY = 'dtr-hamlet', RUN_KEY = 'dtr-run', SOUND_KEY = 'dtr-sound', TIPS_KEY = 'dtr-tips', DIFF_KEY = 'dtr-diff', BUZZ_KEY = 'dtr-buzz';
 let HAM = cleanHamlet(store.get(HAMLET_KEY));
 let buzzOn = store.get(BUZZ_KEY) !== false;
+// Foes' life bars (Eric, 26 Dec): hidden unless the pointer is over a foe or it's been tapped, with a
+// Settings switch to show them all.
+const BARS_KEY = 'dtr-bars';
+let barsAll = store.get(BARS_KEY) === true;
+let hoverFoe = null, inspectFoe = null;
+let rallyTower = null; // a garrison whose men are being moved
+const barFor = (e) => barsAll || e === hoverFoe || e === inspectFoe;
 const buzz = (ms) => { if (buzzOn && typeof navigator !== 'undefined' && navigator.vibrate) { try { navigator.vibrate(ms); } catch { /* not allowed */ } } };
 let lastSave = '';
 function persist() {
@@ -278,7 +285,7 @@ function showGuide() {
     const where = known ? '' : k === 'ballista'
       ? `Not yet yours: look for ${offer.name} in the market, or build the smithy in the hamlet.`
       : `Not yet yours: look for ${offer.name} in the market${k === 'lamp' || k === 'garrison' ? '' : ' from Goldturn on'}.`;
-    const how = POSTED[k] ? 'Its men hold the nearest road in reach; bosses and fliers pass them.' : PASSIVE[k] ? 'Shoots nothing.' : AIMED[k] ? 'Can be told what to aim at.' : 'Hits everything near it at once.';
+    const how = POSTED[k] ? 'Its men hold the nearest road in reach, or the stretch you send them to; bosses and fliers pass them.' : PASSIVE[k] ? 'Shoots nothing.' : AIMED[k] ? 'Can be told what to aim at.' : 'Hits everything near it at once.';
     return el('div', { class: 'grow' + (known ? '' : ' locked') }, [
       icon(k),
       el('div', { class: 'gtext' }, [
@@ -287,13 +294,14 @@ function showGuide() {
         el('p', { class: 'gline', text: `Upgrade: ${d.upgrade.name}, ${d.upgrade.cost} crowns. ${d.upgrade.blurb}.` }),
         el('p', { class: 'gline', text: `Master, choose one path ${MASTER_FROM ? 'from Goldturn on' : 'any time'}:` }),
         ...d.masters.map((m) => el('p', { class: 'gline path', text: `${m.name}, ${Math.round(m.cost * MASTER_COST)} crowns. ${m.blurb}.` })),
+        ...(CAPSTONES[k] ? [el('p', { class: 'gline', text: `Capstone, earned as it strikes, in three ranks: ${CAPSTONES[k].name}. At its first rank ${CAPSTONES[k].blurb(1)}.` })] : []),
         ...(where ? [el('p', { class: 'gline where', text: where })] : []),
       ]),
     ]);
   });
   guide.replaceChildren(dialog({ cls: 'guidepanel', title: 'The towers', close: hideGuide, body: [
     el('button', { class: 'btn gold treebtn', text: 'See the growth tree', on: () => { guide.hidden = true; showTree(() => { overlay.hidden = true; setPaused(pausedBeforeGuide); }); } }),
-    el('p', { class: 'gnote', text: 'Tap a ring, then a tower, to see its reach before you build. A gold arrow over a tower means you can afford its next upgrade; a faint one means not yet.' }),
+    el('p', { class: 'gnote', text: 'Tap a ring, then a tower, to see its reach before you build. A gold arrow over a tower means you can afford its next upgrade; a faint one means not yet. Tap a foe to see its life; point at or tap a combo link to see what it gives.' }),
     comboBook(),
     ...rows,
     ...(finePointer() ? [el('div', { class: 'keys' }, [el('p', { class: 'gname', text: 'Keys' }), ...KEYS.map(([key, what]) => el('p', { class: 'keyrow' }, [el('kbd', { text: key }), el('span', { text: what })]))])] : []),
@@ -448,7 +456,7 @@ function resize() {
   }
   else { left = 0; top = topRoom; roomW = vw; roomH = vh - topRoom - bottomRoom; }
   scale = Math.min(roomW / bw, roomH / bh);
-  // Centre the board in its room; turned, the world's TOP edge lies on the left.
+  // Center the board in its room; turned, the world's TOP edge lies on the left.
   const ox = left + (roomW - bw * scale) / 2, oy = top + (roomH - bh * scale) / 2;
   if (turned) { offX = ox - TOP * scale; offY = oy; }
   else { offX = ox; offY = oy - TOP * scale; }
@@ -525,6 +533,12 @@ canvas.addEventListener('pointerdown', (ev) => {
   const hitSpot = hitCell && !hitTower && !S.roadSet.has(key(...hitCell)) && !isHearth(...hitCell) && isSpot(S, ...hitCell);
   if ((hitTower || hitSpot) && aiming) { aiming = null; renderSpells(); }
   if (hitTower || hitSpot) { selected = hitTower ? { tower: hitTower } : { cell: hitCell }; renderSheet(); return; }
+  if (aiming === 'rally') {
+    const [x, y] = toWorld(ev.clientX, ev.clientY);
+    if (rallyTower && S.towers.includes(rallyTower) && setRally(S, rallyTower, x, y)) { aiming = null; rallyTower = null; persist(); renderSpells(); renderSheet(); }
+    else S.texts.push({ x, y, text: 'Out of reach', t: 0, stolen: true });
+    return;
+  }
   if (aiming === 'hero') {
     if (moveHero(S, ...toWorld(ev.clientX, ev.clientY))) { aiming = null; renderSpells(); renderSheet(); }
     else { const [x, y] = toWorld(ev.clientX, ev.clientY); S.texts.push({ x, y, text: 'On the road', t: 0, stolen: true }); }
@@ -540,6 +554,10 @@ canvas.addEventListener('pointerdown', (ev) => {
     else { const [x, y] = toWorld(ev.clientX, ev.clientY); S.texts.push({ x, y, text: 'On the road', t: 0, stolen: true }); }
     return;
   }
+  // A tap on a link's token shows what the link gives; any other tap puts it away.
+  { const m = comboAt(...toWorld(ev.clientX, ev.clientY)); if (m && ev.pointerType !== 'mouse') { showComboTip(m); return; } if (ev.pointerType !== 'mouse') showComboTip(null); }
+  // A tap on a foe shows what it is and how much life it has left.
+  { const f = foeAt(...toWorld(ev.clientX, ev.clientY)); if (f) { inspect(f); return; } }
   const cell = cellAt(...toWorld(ev.clientX, ev.clientY));
   if (!cell || S.roadSet.has(key(...cell)) || isHearth(...cell)) { selected = null; renderSheet(); return; }
   const t = towerAt(S, cell[0], cell[1]);
@@ -548,7 +566,15 @@ canvas.addEventListener('pointerdown', (ev) => {
   renderSheet();
 });
 // Dragging a finger along lays one tile per square, so a long road isn't 30 taps.
-canvas.addEventListener('pointermove', (ev) => { if (painting && S.phase === 'road') tryLay(ev); });
+canvas.addEventListener('pointermove', (ev) => {
+  if (painting && S.phase === 'road') tryLay(ev);
+  if (ev.pointerType === 'mouse') {
+    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
+    hoverFoe = foeAt(wx, wy);
+    showComboTip(comboAt(wx, wy));
+  }
+});
+canvas.addEventListener('pointerleave', () => { hoverFoe = null; showComboTip(null); });
 window.addEventListener('pointerup', () => { painting = false; });
 window.addEventListener('pointercancel', () => { painting = false; });
 
@@ -618,7 +644,7 @@ function cardRows(before, after) {
   if (extra) rows.splice(1, 0, extra);
   return rows;
 }
-// Bars for each measure: the grey part is what the tower has now, the gold part what it gains.
+// Bars for each measure: the gray part is what the tower has now, the gold part what it gains.
 function statBars(kind, before, after) {
   const rows = cardRows(before, after);
   return el('div', { class: 'statbars' }, rows.map((x) => {
@@ -692,7 +718,7 @@ function showMasterCard(t) {
 // The ring menu, Kingdom Rush style: round buttons around the tapped spot, and a small card
 // beside the ring with what the picked button does. Building and upgrading take two taps:
 // the spot or tower, then the button (a tower to build is picked first, then tapped again).
-const RING_R = 68; // CSS px from the centre of the spot to the centre of each button
+const RING_R = 68; // CSS px from the center of the spot to the center of each button
 const price = (n, ok = true) => el('span', { class: 'price' + (ok ? '' : ' short') }, [el('img', { class: 'coin', src: 'art/ic-crown.webp', alt: '' }), el('span', { text: String(n) })]);
 function ringButton(cls, angle, kids, on, label) {
   const a = (angle * Math.PI) / 180;
@@ -793,6 +819,13 @@ function buildPop(ring, card) {
         setAim(t, keys[(keys.indexOf(now) + 1) % keys.length]); persist(); renderPop();
       }, `Aims at ${AIMS[now].name.toLowerCase()}. Tap to change`));
     }
+    // Right, for the garrison: move its men to another point of road in its reach (Eric, 26 Dec).
+    if (POSTED[t.kind]) {
+      ring.append(ringButton('opt rally', 0, [icon('garrison'), el('span', { class: 'oname', text: 'Move the men' })], () => {
+        rallyTower = t; aiming = 'rally'; selected = null; renderSheet(); renderSpells();
+        S.texts.push({ x: t.x, y: t.y - 30, text: 'Tap the road in reach', t: 0 });
+      }, 'Move the men: tap, then tap the road inside the ring'));
+    }
     // Left: the master tower's ability, used on a tap during a wave, then a wait.
     if (hasAbility(t)) {
       const ab = ABILITIES[t.kind], ready = abilityReady(S, t), left = Math.ceil(abilityLeft(S, t));
@@ -817,7 +850,14 @@ function buildPop(ring, card) {
       nextUp ? statBars(t.kind, stats(t, S), nextUp) : statBars(t.kind, null, stats(t, S)),
       ...(hasAbility(t) ? [el('p', { class: 'oability' }, [el('b', { text: ABILITIES[t.kind].name + ': ' }), el('span', { text: ABILITIES[t.kind].blurb + '.' })])] : t.level === 2 && ABILITIES[t.kind] ? [el('p', { class: 'oability later', text: `At master level it learns ${ABILITIES[t.kind].name}.` })] : []),
       ...(!master && ups.length && ups[0].mastery ? [el('p', { class: 'oability' }, [el('b', { text: 'Mastery, the last upgrade (the crown and laurel button): ' }), el('span', { text: MASTERY.blurb + '.' })])] : []),
-      ...combosOf(S, t).map((cb) => el('p', { class: 'ocombo' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('span', { text: `${cb.name}. ${cb.blurb}.` })])),
+      ...combosOf(S, t).map((cb) => { const tr = comboTier(t, cb.mate), tt = COMBO_TIERS[tr - 1]; return el('p', { class: 'ocombo' }, [el('img', { src: `art/cb-${cb.id}.webp`, alt: '' }), el('span', { text: `${cb.name}, ${tt.name}: ${cb.grow(tt.mul)}.` })]); }),
+      ...(CAPSTONES[t.kind] ? [(() => {
+        const cp = CAPSTONES[t.kind], r = t.cap || 0, need = r < 3 ? capNeed(S, r + 1) : 0;
+        return el('div', { class: 'ocap' }, [
+          el('p', {}, [el('b', { text: `${cp.name}${r ? ' ' + ['I', 'II', 'III'][r - 1] : ''}: ` }), el('span', { text: r ? cp.blurb(r) + '.' : `its capstone, earned by striking: ${cp.blurb(1)}.` })]),
+          ...(r < 3 ? [el('span', { class: 'ocapbar' }, [el('i', { style: `width:${Math.round(100 * Math.min(1, (t.xp || 0) / need))}%` })]), el('span', { class: 'ocapn', text: `${Math.floor(t.xp || 0)} of ${need} to ${['I', 'II', 'III'][r]}` })] : []),
+        ]);
+      })()] : []),
       ...(!PASSIVE[t.kind] ? [el('p', { class: 'tally', text: `This year: turned back ${t.kills || 0}, ${Math.round(t.dealt || 0)} harm done` })] : []),
       ...(armed ? [el('p', { class: 'ohint short', text: `Tap ✕ again to demolish it for ${pullDownRefund(t, S)} crowns.` })]
         : !ups.length && t.level === 2 && TOWERS[t.kind].masters ? [el('p', { class: 'ohint', text: 'A master path opens for it from Goldturn on.' })]
@@ -930,15 +970,15 @@ function renderSheetBody() {
   } else if (S.phase === 'prep') {
     const spare = S.refund / ROAD.refund;
     const intro = S.wave === 0 && S.mode === 'road' ? `Road laid: ${S.road.length} tiles, ${spare} spare paid ${S.refund} crowns. ` : '';
-    const free = (S.freeTower ? ' Your next tower is free.' : '') + (S.freeMove ? ` The road has moved${S.movedBack ? `, and ${S.movedBack} crowns came back from towers in its way` : ''}. Until the first wave, Move it pays back all a tower cost.` : '');
+    const free = (S.packedBack && S.wave === 0 ? (() => { const n = KEEP_TOWERS[S.diff] ?? 1; return n ? ` Only your best ${n === 1 ? 'tower' : n + ' towers'} came with you; ${S.packedBack} crowns came back for the rest.` : ` Your towers stayed behind; ${S.packedBack} crowns came back for them.`; })() : '') + (S.freeTower ? ' Your next tower is free.' : '') + (S.freeMove ? ` The road has moved${S.movedBack ? `, and ${S.movedBack} crowns came back from towers in its way` : ''}. Until the first wave, Move it pays back all a tower cost.` : '');
     sheet.append(
-      el('p', { class: 'hint', text: aiming === 'hero' ? `Tap the road where ${heroFirst()} should stand.` : aiming ? `Tap the road to use ${SPELLS[aiming].name}.` : selected ? 'Tap anywhere else to close.'
+      el('p', { class: 'hint', text: aiming === 'hero' ? `Tap the road where ${heroFirst()} should stand.` : aiming === 'rally' ? 'Tap the road inside the ring to send the men there.' : aiming ? `Tap the road to use ${SPELLS[aiming].name}.` : selected ? 'Tap anywhere else to close.'
         : `${intro}Next: ${wavePreview(S.wave)}.${free}${S.towers.length ? '' : ` Tap ${S.openGround ? 'an empty square' : 'a ring'} to build.`}` }),
       nextWavePanel(S.wave),
       el('button', { class: 'primary go', text: 'Send the wave', on: () => { logWaveStart(); startWave(S); close(); } }),
     );
   } else if (S.phase === 'wave') {
-    sheet.append(el('p', { class: 'hint', text: aiming === 'hero' ? `Tap the road where ${heroFirst()} should stand. Tap the hero's button again to stay put.` : aiming ? `Tap the road to use ${SPELLS[aiming].name}. Tap its button again to put it away.` : `On the road: ${wavePreview(S.wave, true)}.` }));
+    sheet.append(el('p', { class: 'hint', text: aiming === 'hero' ? `Tap the road where ${heroFirst()} should stand. Tap the hero's button again to stay put.` : aiming === 'rally' ? 'Tap the road inside the ring to send the men there.' : aiming ? `Tap the road to use ${SPELLS[aiming].name}. Tap its button again to put it away.` : `On the road: ${wavePreview(S.wave, true)}.` }));
     if (canCallEarly(S)) {
       sheet.append(el('button', { class: 'ghost early', text: `Call wave ${S.wave + 2} now: +${seasonOf(S).waveBonus + earlyBonus(S)} crowns, skips the market`,
         on: () => { logWaveEnd('called the next wave early'); if (callEarly(S)) { logWaveStart(); renderSheet(); } } }));
@@ -1135,12 +1175,12 @@ const BOSS_CARD = {
   dreid: {
     portrait: 'art/pt-dreid.webp',
     narr: 'Hmm. Dreid has come down from the iron hills in person, and the stone walks alongside. Arrows will not trouble Dreid much. Bolts will. Dreid cannot be ended here. Turn Dreid back.',
-    stats: 'Reaching the hearth puts out 6 embers. Every 9 seconds Dreid calls up a stone golem. Each hit loses 2 to Dreid\'s armour.',
+    stats: 'Reaching the hearth puts out 6 embers. Every 9 seconds Dreid calls up a stone golem. Each hit loses 2 to Dreid\'s armor.',
   },
   vile: {
     portrait: 'art/pt-vile.webp',
     narr: 'Hmm. So. Vile. The cold came first, or Vile did. The eight are far from here, and Vile is not. No one here will end that. Send Vile back into the dark, and the year is yours.',
-    stats: 'Reaching the hearth puts out 10 embers. Every 6 seconds Vile calls three Processed. Each hit loses 5 to the dark armour.',
+    stats: 'Reaching the hearth puts out 10 embers. Every 6 seconds Vile calls three Processed. Each hit loses 5 to the dark armor.',
   },
 };
 function showBossCard() {
@@ -1760,6 +1800,7 @@ function showSettings(back) {
             store.set(TIPS_KEY, TIPS);
           }),
           sw('Buzz when the hearth is hit', 'On phones that can', buzzOn, () => { buzzOn = !buzzOn; store.set(BUZZ_KEY, buzzOn); }),
+          sw("Every foe's life bar", 'Off: point at or tap a foe to see it', barsAll, () => { barsAll = !barsAll; store.set(BARS_KEY, barsAll); }),
           sw('Story scenes', 'Ouldeon\'s scenes between seasons, the first time each comes', storyOn, () => { storyOn = !storyOn; store.set(STORY_KEY, storyOn); }),
           sw('Voices', VOICED.size ? 'Spoken lines in the story scenes' : 'Spoken lines in the story scenes (none recorded yet)', voiceOn, () => { voiceOn = !voiceOn; store.set(VOICE_KEY, voiceOn); if (!voiceOn) sound.stopVoice(); }),
           el('button', { class: 'srow', on: () => { TIPS.coached = false; TIPS.off = false; delete TIPS.seen.send; store.set(TIPS_KEY, TIPS); showSettings(back); } }, [
@@ -1807,7 +1848,7 @@ function showSettings(back) {
 // saved keys as they stand in this browser. Loading one checks every part, shows what it holds,
 // and replaces this device's progress only after a second tap.
 const SAVE_FORMAT = 1, SAVE_GAME = 'defend-the-realm';
-const SAVE_KEYS = ['dtr-hamlet', 'dtr-run', 'dtr-hero', 'dtr-diff', 'dtr-tips', 'dtr-story', 'dtr-voices', 'dtr-sound', 'dtr-vol', 'dtr-buzz', 'dtr-log', 'dtr-playtest'];
+const SAVE_KEYS = ['dtr-bars', 'dtr-hamlet', 'dtr-run', 'dtr-hero', 'dtr-diff', 'dtr-tips', 'dtr-story', 'dtr-voices', 'dtr-sound', 'dtr-vol', 'dtr-buzz', 'dtr-log', 'dtr-playtest'];
 let saveNote = '';
 function saveFileText() {
   const data = {};
@@ -2143,7 +2184,7 @@ function showJukebox(back = showHamlet) {
 // Placed on Eric's painted map (sheet 8): the square painting fills the tall map, its sides cropped.
 const MAP_AT = { hamlet: [182, 466], s0: [128, 404], doves: [42, 340], saltmere: [52, 440], s1: [170, 290], bridge: [272, 276], ruins: [262, 360], s2: [206, 206], holdfast: [74, 150], greyveil: [300, 170], s3: [138, 92], anchorhead: [232, 54] };
 const SEASON_BLURB = [
-  'Spring, and the Processed walk out of the grey east. Lord Breck follows the smell of a profit.',
+  'Spring, and the Processed walk out of the gray east. Lord Breck follows the smell of a profit.',
   'The fields turn gold and the sky fills with Augers. The great brown one answers to Vile.',
   'Dreid walks the road in gold, with stone golems at either side.',
   'Snow, and something five hundred feet tall coming down the valley.',
@@ -2857,7 +2898,7 @@ function sprite(n, x, y, w, flip = false) {
   const img0 = ART[n];
   const h = w * img0.naturalHeight / img0.naturalWidth;
   const fx = typeof flip === 'number' ? flip : flip ? -1 : 1;
-  blit(ctx, n, x - w / 2, y - h, w, h, fx); // x is the centre, y the feet
+  blit(ctx, n, x - w / 2, y - h, w, h, fx); // x is the center, y the feet
   return true;
 }
 
@@ -2872,7 +2913,7 @@ function seenWorld() {
   const a = toWorld(0, 0), b = toWorld(vw, vh);
   return { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
 }
-// The road's centre line, from off the screen's edge past the gate to the hearth.
+// The road's center line, from off the screen's edge past the gate to the hearth.
 function roadPoints() {
   return [[W + 900, cellCenter(...GATE)[1]], ...S.road.map(([c, r]) => cellCenter(c, r))];
 }
@@ -2917,7 +2958,7 @@ function drawBackground() {
   if (!tile('gr-spring', 128)) fill('#4a5a32');
   fill('rgba(30,22,14,0.18)'); // a little darker, so pieces stand out
 
-  // Each season colours the grass: gold in Goldturn, iron grey in Ironmonth, snow in Deepcold.
+  // Each season colors the grass: gold in Goldturn, iron gray in Ironmonth, snow in Deepcold.
   const TINT = [null, ['#e8b25a', 0.45], ['#9aa3ad', 0.55], ['#b9c6d6', 0.5]][S.season];
   if (TINT) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = TINT[1];
@@ -2942,8 +2983,13 @@ function drawBackground() {
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(t, 0, 0); g.restore();
   }
 
-  drawRoad(g);
-  if (S.fork) drawRoad(g, S.fork.alt.pts); // the second way round a fork (v0.54)
+  // At a fork both ways' worn edges go down first and both ways' dirt over them, so one way's
+  // shadow never lies across the other where they meet (Eric, 26 Dec).
+  if (S.fork) {
+    const main = roadPoints(), alt = S.fork.alt.pts;
+    drawRoad(g, main, 'edge'); drawRoad(g, alt, 'edge');
+    drawRoad(g, alt, 'top', main); drawRoad(g, main, 'top', alt);
+  } else drawRoad(g);
 
   // Trees on a few squares that hold nothing else, cottages by the hearth, and the forest
   // closing in thick beyond the board's squares.
@@ -3032,7 +3078,18 @@ function dirtTexture() {
   dirtTex = cv;
   return cv;
 }
-function drawRoad(g, pts = roadPoints()) {
+// Is (x, y) within r of the road through pts?
+function nearRoad(x, y, pts, r) {
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+    if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < r) return true;
+  }
+  return false;
+}
+// part: 'edge' (the worn earth round it), 'top' (the dirt, tufts and stones) or both. avoid: another
+// way's points, whose dirt this way's tufts and stones keep off.
+function drawRoad(g, pts = roadPoints(), part = 'all', avoid = null) {
   if (pts.length < 2) return;
   const stroke = (w, style, alpha = 1) => {
     g.save(); g.globalAlpha = alpha;
@@ -3059,9 +3116,12 @@ function drawRoad(g, pts = roadPoints()) {
     }
   }
   // Worn earth fading into the grass, then a faint darker lip, then the dirt.
-  stroke(32, 'rgba(120,96,62,0.16)');
-  stroke(27.5, 'rgba(104,82,52,0.30)');
-  stroke(24, 'rgba(48,34,20,0.28)');
+  if (part !== 'top') {
+    stroke(32, 'rgba(120,96,62,0.16)');
+    stroke(27.5, 'rgba(104,82,52,0.30)');
+    stroke(24, 'rgba(48,34,20,0.28)');
+  }
+  if (part === 'edge') return;
   // Eric's painted ground for the season (sheet 12), its cart grooves turned to run along each straight
   // stretch of road; the corners take the grain of the stretch before them.
   const ground = GROUND[Math.min(3, S.season || 0)];
@@ -3131,6 +3191,7 @@ function drawRoad(g, pts = roadPoints()) {
       if (h % 3) continue;
       const side = h & 16 ? 1 : -1;
       const along = s / len, x = ax + (bx - ax) * along, y = ay + (by - ay) * along;
+      if (avoid && nearRoad(x + nx * side * 14, y + ny * side * 14, avoid, ROAD_W / 2 + 4)) continue;
       // Eric's painted tufts (sheet 11) at the road's edge, so the edge isn't a ruled line, and now and
       // then a few pebbles; both stand upright whichever way the board lies. Drawn in code only until
       // the pictures load.
@@ -3378,7 +3439,7 @@ function drawGideon(swing, bob, h) {
   if (swing) { ctx.strokeStyle = '#c9d0d4'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(5, -16); ctx.lineTo(13, -26 + swing * 6); ctx.stroke(); } // Thenmore
 }
 // Simonus, the Fox and Pike in code until their figurines exist, drawn from their Solitary Warden
-// portraits: the bard in a brown travelling cloak with a lute; Pike in a wide plumed hat and a red
+// portraits: the bard in a brown traveling cloak with a lute; Pike in a wide plumed hat and a red
 // coat with a cutlass; the Fox hooded in dark green, a fox mask at the belt.
 const FIGURES = {
   simonus(swing, bob, h) {
@@ -3406,7 +3467,7 @@ const FIGURES = {
     ctx.strokeStyle = '#3e1612'; ctx.lineWidth = 0.8; ctx.stroke();
     ctx.fillStyle = '#d8c79c'; ctx.fillRect(-2, -24, 4, 8); // shirt
     ctx.fillStyle = '#c8a070'; ctx.beginPath(); ctx.arc(0, -29, 4.6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e8e2d6'; ctx.beginPath(); ctx.moveTo(-3, -28); ctx.quadraticCurveTo(0, -22.5, 3, -28); ctx.fill(); // grey beard
+    ctx.fillStyle = '#e8e2d6'; ctx.beginPath(); ctx.moveTo(-3, -28); ctx.quadraticCurveTo(0, -22.5, 3, -28); ctx.fill(); // gray beard
     ctx.fillStyle = '#4a2a2a'; ctx.beginPath(); ctx.ellipse(0, -32.5, 9.5, 2.4, -0.08, 0, Math.PI * 2); ctx.fill(); // the wide hat
     ctx.beginPath(); ctx.ellipse(0, -35, 5, 3.4, 0, Math.PI, 0); ctx.fill();
     ctx.strokeStyle = '#1c1414'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(3, -36); ctx.quadraticCurveTo(9, -41, 13, -37); ctx.stroke(); // plume
@@ -3415,7 +3476,7 @@ const FIGURES = {
     ctx.fillStyle = '#c9962e'; ctx.fillRect(-2, -1, 4, 2);
     ctx.restore();
   },
-  // Eryss, warden of Greyveil: a dark blue gown and grey cloak, silver at the brow, a pale ward-light
+  // Eryss, warden of Greyveil: a dark blue gown and gray cloak, silver at the brow, a pale ward-light
   // in one hand.
   eryss(swing, bob, h) {
     ctx.fillStyle = '#2c3550'; ctx.beginPath(); ctx.moveTo(-7, 0); ctx.lineTo(-5, -24); ctx.lineTo(5, -24); ctx.lineTo(7, 0); ctx.closePath(); ctx.fill(); // gown
@@ -3607,6 +3668,12 @@ function barkFrom(events) {
 function drawMen() {
   for (const t of S.towers) {
     if (!POSTED[t.kind]) continue;
+    if (aiming === 'rally' && rallyTower === t) { // where the men may go
+      const rr = stats(t, S).range, pulse = 0.55 + 0.3 * Math.sin(performance.now() / 220);
+      ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = `rgba(240,200,110,${pulse})`; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(t.x, t.y, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(240,200,110,0.07)'; ctx.fill(); ctx.restore();
+    }
     const post = S.phase === 'wave' ? t.post : postOf(S, t);
     if (post === null || post === undefined) continue;
     const [px, py] = pointAt(S, post);
@@ -3711,20 +3778,20 @@ function drawTower(t) {
 }
 
 const LOOK = {
-  processed: { r: 9, body: '#8c8f88', dark: '#5d605a', eyes: '#0b0b0b' }, // grey, black eyes
+  processed: { r: 9, body: '#8c8f88', dark: '#5d605a', eyes: '#0b0b0b' }, // gray, black eyes
   deserter: { r: 8, body: '#7a5a3a', dark: '#4e3824', eyes: '#f4ead6', sash: '#a8443a' }, // leather, red sash
   breck: { r: 15, body: '#7d2a26', dark: '#4f1a17', eyes: '#f4ead6', crown: '#e0b04a' }, // crimson, gold
   auger: { r: 8, body: '#8a6a3c', dark: '#5e4524', eyes: '#f0b43c', beak: '#d9b25a', wing: '#6e5330' }, // brown feathers, bird head
   greatauger: { r: 18, body: '#6b4a2a', dark: '#46301a', eyes: '#f0b43c', beak: '#d9b25a', wing: '#4f371f' },
-  golem: { r: 11, body: '#8d8a82', dark: '#5f5c55', eyes: '#e8b25a', stone: true }, // rough grey blocks
+  golem: { r: 11, body: '#8d8a82', dark: '#5f5c55', eyes: '#e8b25a', stone: true }, // rough gray blocks
   dreid: { r: 15, body: '#3b4150', dark: '#22262f', eyes: '#a9d3f2', hood: '#2a2f3a' }, // dark cloak, cold eyes
-  vile: { r: 19, body: '#2c3138', dark: '#14171b', eyes: '#d24a3a', helm: '#5b6b78' }, // dark hydrium armour
-  hound: { r: 7, body: '#6f716b', dark: '#3e403b', eyes: '#d8e05a', hound: true }, // lean grey, yellow eyes
-  mender: { r: 9, body: '#8e978a', dark: '#5c6558', eyes: '#cfe8c0', hood: '#5f6b5a' }, // grey-green hood, pale eyes
+  vile: { r: 19, body: '#2c3138', dark: '#14171b', eyes: '#d24a3a', helm: '#5b6b78' }, // dark hydrium armor
+  hound: { r: 7, body: '#6f716b', dark: '#3e403b', eyes: '#d8e05a', hound: true }, // lean gray, yellow eyes
+  mender: { r: 9, body: '#8e978a', dark: '#5c6558', eyes: '#cfe8c0', hood: '#5f6b5a' }, // gray-green hood, pale eyes
   ironclad: { r: 11, body: '#3d4650', dark: '#232a31', eyes: '#d24a3a', helm: '#6a7a88' }, // hydrium plate
-  shade: { r: 9, body: '#6c6488', dark: '#3e3854', eyes: '#d9c8ff', hood: '#4a4266' }, // a violet-grey hood, pale eyes (v0.54)
+  shade: { r: 9, body: '#6c6488', dark: '#3e3854', eyes: '#d9c8ff', hood: '#4a4266' }, // a violet-gray hood, pale eyes (v0.54)
 };
-// Wither hounds: a low grey body, long head, legs going like a clock wound too tight.
+// Wither hounds: a low gray body, long head, legs going like a clock wound too tight.
 function drawHound(e, t) {
   const L = LOOK.hound, r = L.r;
   const ex = turned ? e.y : e.x;
@@ -3745,8 +3812,7 @@ function drawHound(e, t) {
   ctx.fillStyle = L.eyes; ctx.beginPath(); ctx.arc(r + 3, -4, 1.2, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, 12, 0, Math.PI * 2); ctx.stroke(); }
-  ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 9, e.y - 14, 18, 3);
-  ctx.fillStyle = C.hp; ctx.fillRect(e.x - 9, e.y - 14, 18 * Math.max(0, e.hp / e.maxHp), 3);
+  if (barFor(e)) { ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 9, e.y - 14, 18, 3); ctx.fillStyle = C.hp; ctx.fillRect(e.x - 9, e.y - 14, 18 * Math.max(0, e.hp / e.maxHp), 3); }
 }
 
 // Stone golems: a stack of rough blocks with heavy fists, slow on its feet.
@@ -3769,8 +3835,7 @@ function drawGolem(e, t) {
   ctx.fillStyle = L.eyes;
   ctx.fillRect(-4, -12, 2.5, 2); ctx.fillRect(1.5, -12, 2.5, 2);
   if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, -2, r + 6, 0, Math.PI * 2); ctx.stroke(); }
-  ctx.fillStyle = C.hpBack; ctx.fillRect(-11, -24, 22, 3);
-  ctx.fillStyle = C.hp; ctx.fillRect(-11, -24, 22 * Math.max(0, e.hp / e.maxHp), 3);
+  if (barFor(e)) { ctx.fillStyle = C.hpBack; ctx.fillRect(-11, -24, 22, 3); ctx.fillStyle = C.hp; ctx.fillRect(-11, -24, 22 * Math.max(0, e.hp / e.maxHp), 3); }
   ctx.restore();
 }
 
@@ -3886,8 +3951,7 @@ function figure(e, t) {
     ctx.beginPath(); ctx.ellipse(e.x, foot - 2 - lift, w * 0.36, w * 0.14, 0, 0, Math.PI * 2); ctx.stroke();
   }
   if (!boss) {
-    ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, top - 4, 20, 3);
-    ctx.fillStyle = C.hp; ctx.fillRect(e.x - 10, top - 4, 20 * Math.max(0, e.hp / e.maxHp), 3);
+    if (barFor(e)) { ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, top - 4, 20, 3); ctx.fillStyle = C.hp; ctx.fillRect(e.x - 10, top - 4, 20 * Math.max(0, e.hp / e.maxHp), 3); }
   }
   return true;
 }
@@ -3912,8 +3976,7 @@ function drawEnemy(e, t) {
     sprite('ic-raider', e.x, e.y + 12 + bob, 28, fk);
     ctx.globalAlpha = 1;
     if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, 13, 0, Math.PI * 2); ctx.stroke(); }
-    ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, e.y - 22, 20, 3);
-    ctx.fillStyle = C.hp; ctx.fillRect(e.x - 10, e.y - 22, 20 * Math.max(0, e.hp / e.maxHp), 3);
+    if (barFor(e)) { ctx.fillStyle = C.hpBack; ctx.fillRect(e.x - 10, e.y - 22, 20, 3); ctx.fillStyle = C.hp; ctx.fillRect(e.x - 10, e.y - 22, 20 * Math.max(0, e.hp / e.maxHp), 3); }
     return;
   }
   if (LOOK[e.type].hound) { drawHound(e, t); return; }
@@ -3957,8 +4020,7 @@ function drawEnemy(e, t) {
   }
   if (!ENEMIES[e.type].boss) { // the boss has its own bar at the top
     const w = 20;
-    ctx.fillStyle = C.hpBack; ctx.fillRect(-w / 2, -r - 7, w, 3);
-    ctx.fillStyle = C.hp; ctx.fillRect(-w / 2, -r - 7, w * Math.max(0, e.hp / e.maxHp), 3);
+    if (barFor(e)) { ctx.fillStyle = C.hpBack; ctx.fillRect(-w / 2, -r - 7, w, 3); ctx.fillStyle = C.hp; ctx.fillRect(-w / 2, -r - 7, w * Math.max(0, e.hp / e.maxHp), 3); }
   }
   ctx.restore();
 }
@@ -3997,8 +4059,7 @@ function drawAuger(e, t) {
   ctx.beginPath(); ctx.arc(face * r * 0.5, -r * 0.9, r > 10 ? 2.4 : 1.7, 0, Math.PI * 2); ctx.fill();
   if (e.stun > 0) { ctx.strokeStyle = C.stun; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, r + 3, 0, Math.PI * 2); ctx.stroke(); }
   if (!boss) {
-    ctx.fillStyle = C.hpBack; ctx.fillRect(-10, -r * 1.6 - 6, 20, 3);
-    ctx.fillStyle = C.hp; ctx.fillRect(-10, -r * 1.6 - 6, 20 * Math.max(0, e.hp / e.maxHp), 3);
+    if (barFor(e)) { ctx.fillStyle = C.hpBack; ctx.fillRect(-10, -r * 1.6 - 6, 20, 3); ctx.fillStyle = C.hp; ctx.fillRect(-10, -r * 1.6 - 6, 20 * Math.max(0, e.hp / e.maxHp), 3); }
   }
   ctx.restore();
 }
@@ -4098,7 +4159,7 @@ function drawBossBar() {
 }
 
 // ?diag in the address: a sharpness check drawn over the field. A patch of one-pixel stripes and
-// what the screen reports; if the stripes look grey and even, the field is shown pixel for pixel.
+// what the screen reports; if the stripes look gray and even, the field is shown pixel for pixel.
 let DIAG = typeof location !== 'undefined' && /[?&]diag\b/.test(location.search || '');
 function drawDiag() {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -4197,11 +4258,39 @@ function drawCombos() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     setWorld();
-    mids.push([(t.x + cb.mate.x) / 2, (t.y + cb.mate.y) / 2 - 6, cb.id]);
+    mids.push([(t.x + cb.mate.x) / 2, (t.y + cb.mate.y) / 2 - 6, cb.id, cb, comboTier(t, cb.mate)]);
   }
   ctx.restore();
-  // A small gold token of two linked rings halfway along each link (sheet 16).
-  for (const [mx, my] of mids) upright(mx, my, () => fxArt('ui-combo', mx, my, 11, 0.9));
+  comboMids = mids;
+  // A small gold token of two linked rings halfway along each link (sheet 16); larger as the link grows.
+  for (const [mx, my, , , tier] of mids) upright(mx, my, () => fxArt('ui-combo', mx, my, 10 + tier * 2, 0.9));
+}
+// The details of a link, over its token: what it gives now and what it grows into (Eric, 26 Dec).
+let comboMids = [], comboTipAt = null;
+const comboTip = typeof document !== 'undefined' ? document.createElement('div') : null;
+if (comboTip) { comboTip.id = 'cbtip'; comboTip.hidden = true; if (document.body && document.body.append) document.body.append(comboTip); }
+function comboAt(wx, wy) {
+  for (const m of comboMids) if (Math.hypot(m[0] - wx, m[1] - wy) < 11) return m;
+  return null;
+}
+function showComboTip(m) {
+  if (!comboTip) return;
+  if (!m) { comboTip.hidden = true; comboTipAt = null; return; }
+  const [mx, my, id, cb, tier] = m, key2 = id + tier + mx;
+  if (comboTipAt !== key2) {
+    comboTipAt = key2;
+    const tt = COMBO_TIERS[tier - 1];
+    comboTip.replaceChildren(
+      el('p', { class: 'cbname' }, [el('img', { src: `art/cb-${id}.webp`, alt: '' }), el('span', { text: cb.name })]),
+      el('p', { class: 'cbtier', text: `${tt.name}, ${tier} of 3: ${cb.grow(tt.mul)}.` }),
+      el('p', { class: 'cbnext', text: tier === 1 ? `Upgrade both towers and it becomes Bound: ${cb.grow(COMBO_TIERS[1].mul)}.` : tier === 2 ? `Both at master level and it becomes Sworn: ${cb.grow(COMBO_TIERS[2].mul)}.` : 'As strong as a link grows.' }),
+    );
+  }
+  const [sx, sy] = toScreen(mx, my), z = uiZoom() || 1;
+  comboTip.hidden = false;
+  const w = (comboTip.offsetWidth || 220) * z, h = (comboTip.offsetHeight || 80) * z;
+  const left = Math.max(8, Math.min(innerWidth - w - 8, sx - w / 2)), top = sy - h - 16 > 8 ? sy - h - 16 : sy + 16;
+  comboTip.style.left = left / z + 'px'; comboTip.style.top = top / z + 'px';
 }
 // A new combo lights up: say so once, over the pair.
 let comboSeen = null;
@@ -4432,7 +4521,7 @@ function render() {
   ctx.textAlign = 'center';
   for (const tx of S.texts) {
     if (tx.bark) { drawBark(tx); continue; }
-    const k = tx.t / 0.9;
+    const k = tx.t / (tx.life || 0.9);
     // In the game's own letters (Eric, 21 Dec): the display face with a dark carved outline; the big
     // calls ("Called early", "Driven off!") in gold leaf, popping in, numbers in bone or ember.
     const a = Math.max(0, 1 - k * k);
@@ -4443,8 +4532,11 @@ function render() {
       ctx.lineJoin = 'round';
       if (tx.big) {
         const pop = k < 0.12 ? 0.6 + (k / 0.12) * 0.55 : k < 0.2 ? 1.15 - ((k - 0.12) / 0.08) * 0.15 : 1;
-        ctx.translate(tx.x, y); ctx.scale(pop, pop);
         ctx.font = '22px Lilita, Nunito, sans-serif';
+        // Kept inside the field, so a call near an edge is never cut off (Eric, 26 Dec).
+        const half = (((ctx.measureText && ctx.measureText(tx.text)) || {}).width || 0) / 2 + 4;
+        const cx = half * 2 < W ? Math.max(half, Math.min(W - half, tx.x)) : W / 2;
+        ctx.translate(cx, y); ctx.scale(pop, pop);
         ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,24,10,0.95)'; ctx.strokeText(tx.text, 0, 0);
         const g = ctx.createLinearGradient(0, -16, 0, 4);
         if (tx.stolen) { g.addColorStop(0, '#ffd0b8'); g.addColorStop(1, '#d4553a'); }
@@ -4603,7 +4695,7 @@ function renderSpells() {
   const k = parts.join('|');
   if (k !== spellKey) spellKey = k;
   if (aiming === 'hero') { if (!heroUp(S)) { aiming = null; renderSheet(); } }
-  else if (aiming && (S.phase !== 'wave' || !spellReady(S, aiming))) { aiming = null; renderSheet(); }
+  else if (aiming && aiming !== 'rally' && (S.phase !== 'wave' || !spellReady(S, aiming))) { aiming = null; renderSheet(); }
 }
 // Embers falling on a spot: a hot ring and sparks coming down.
 function drawEmberfall(f) {
@@ -4773,11 +4865,11 @@ const FOES = {
   golem: { line: 'Rough stone, woken and sent down the road. Slow, heavy and hard to hurt.', tip: "Light arrows chip at them. Bolts, fire and masons' hammers break stone." },
   breck: { line: 'Lord Breck, come for his cut of the crossing. He can be sent home, not ended.', tip: 'Puts out 5 embers and takes 60 crowns if he reaches the hearth.' },
   greatauger: { line: 'A great brown Auger out of the hills, calling its flight as it comes.', tip: 'Calls two more Augers every 7 seconds, and flies now and then.' },
-  dreid: { line: 'Dreid, walking with the stone behind.', tip: 'Calls up a golem every 9 seconds. Armoured.' },
-  vile: { line: 'Vile, in dark armour, at the end of the year.', tip: 'Calls the Processed as it comes. The hardest to turn.' },
-  hound: { line: 'Dogs from the grey country, thin as rope. They come in a rush, a dozen at a time.', tip: 'Fast and frail: signal bursts and ember rain catch the whole pack.' },
+  dreid: { line: 'Dreid, walking with the stone behind.', tip: 'Calls up a golem every 9 seconds. Armored.' },
+  vile: { line: 'Vile, in dark armor, at the end of the year.', tip: 'Calls the Processed as it comes. The hardest to turn.' },
+  hound: { line: 'Dogs from the gray country, thin as rope. They come in a rush, a dozen at a time.', tip: 'Fast and frail: signal bursts and ember rain catch the whole pack.' },
   mender: { line: 'Hooded, quiet, walking among the others. Where it passes, wounds close.', tip: 'Every second or two it mends the foes near it. Frail itself: catch it early, before the crowd around it.' },
-  ironclad: { line: "Plate of hydrium, like Vile's own, on someone who was a farmer once.", tip: 'Armour 4: light arrows barely scratch it. Bolts pierce it and fire burns through.' },
+  ironclad: { line: "Plate of hydrium, like Vile's own, on someone who was a farmer once.", tip: 'Armor 4: light arrows barely scratch it. Bolts pierce it and fire burns through.' },
   shade: { line: 'Something the Wither left on the road: you see the grass bend, and then nothing.', tip: 'Unseen until it is close to a tower or your hero, or in a lamplighter\'s light. Signal bursts and spells hit it anyway, and a hit shows it for a few seconds.' },
 };
 HAM.seen = HAM.seen || {};
@@ -4811,13 +4903,52 @@ function portrait(type, size = 64) {
 const foeFacts = (type) => {
   const d = ENEMIES[type];
   const f = [`Life ${d.hp}`, `Speed ${d.speed}`, `Harm ${d.harm} ${d.harm === 1 ? 'ember' : 'embers'}`];
-  if (d.armor) f.push(`Armour ${d.armor}`);
+  if (d.armor) f.push(`Armor ${d.armor}`);
   return f.join(' · ');
 };
 const foeName = (type) => (ENEMIES[type].boss ? ENEMIES[type].name : ENEMIES[type].plural.replace(/^./, (x) => x.toUpperCase()));
 const foeEl = document.getElementById('foe');
 let foeTimer = 0;
+// The foe nearest the point, if one is close enough to have been meant.
+function foeAt(wx, wy) {
+  let best = null, bd = 18;
+  for (const e of S.enemies) {
+    if (e.dead || e.hp <= 0 || unseen(e)) continue;
+    const big = ENEMIES[e.type].boss ? 2 : 1, dd = Math.hypot(e.x - wx, e.y - 8 - wy) / big;
+    if (dd < bd) { bd = dd; best = e; }
+  }
+  return best;
+}
+// A small card for a tapped foe: its name, life left and what it does; tap it for the ledger.
+let inspectShown = '';
+function inspect(e) {
+  inspectFoe = e; inspectShown = '';
+  foeTimer = performance.now();
+  renderInspect();
+}
+function renderInspect() {
+  if (!foeEl) return;
+  const e = inspectFoe;
+  if (!e) return;
+  if (e.dead || e.hp <= 0 || !S.enemies.includes(e) || performance.now() - foeTimer > 8000) { inspectFoe = null; foeEl.hidden = true; return; }
+  const d = ENEMIES[e.type], hp = Math.max(0, Math.ceil(e.hp)), want = e.type + hp + (e.stun > 0 ? 's' : '');
+  if (want === inspectShown && !foeEl.hidden) return;
+  inspectShown = want;
+  const facts = [`Speed ${d.speed}`, `Harm ${d.harm} ${d.harm === 1 ? 'ember' : 'embers'}`];
+  if (d.armor) facts.push(`Armor ${d.armor}`);
+  if (d.boss) facts.push('Boss');
+  foeEl.replaceChildren(el('button', { class: 'foetoast foelook', on: () => { inspectFoe = null; openFoe(e.type); } }, [
+    portrait(e.type, 56),
+    el('span', { class: 'otext' }, [
+      el('span', { class: 'oname', text: d.name }),
+      el('span', { class: 'olife' }, [el('span', { class: 'olifebar' }, [el('i', { style: `width:${Math.round(100 * hp / e.maxHp)}%` })]), el('span', { class: 'olifen', text: `${hp} of ${Math.round(e.maxHp)}` })]),
+      el('span', { class: 'ofact', text: facts.join(' · ') + (e.stun > 0 ? ' · stunned' : '') }),
+    ]),
+  ]));
+  foeEl.hidden = false;
+}
 function checkFoes() {
+  if (inspectFoe) { renderInspect(); return; }
   for (const e of S.enemies) {
     if (HAM.seen[e.type]) continue;
     HAM.seen[e.type] = true;
@@ -4885,6 +5016,8 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
+const END_WAIT = 2600; // ms the held call stays on the field before the season's card
+let endWait = null;
 function step(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -4892,10 +5025,12 @@ function step(now) {
     // Heroes you didn't choose may turn up as cameos: the ones that have joined you, and only with a hero of your own.
     if (S.cameos === undefined) S.cameos = S.hero ? HERO_ORDER.filter((k) => k !== S.hero.kind && heroOpen(k)) : [];
     for (let i = 0; i < speed; i++) update(S, dt); // small steps, so fast play stays accurate
-  }
+  } else if (S.shake) S.shake = Math.max(0, S.shake - dt * 3); // a held field doesn't go on shaking behind a card (Eric, 26 Dec)
+  // A season or the year held: the "held" call shows and fades on the field before the card comes (Eric, 26 Dec).
+  if (endWait && now >= endWait.at) { const fn = endWait.fn; endWait = null; fn(); }
   if (laterBarks.length && !S.events.length) barkFrom([]); // a line waiting its beat
   // Halfway through each season of the year, a short scene on the road (v0.40's story thread).
-  if (S.mode === 'season' && !S.stage && !S.night && S.replay === undefined && S.phase === 'prep' && S.wave === 3 && overlay.hidden && !paused) {
+  if (S.mode === 'season' && !S.stage && !S.night && S.replay === undefined && S.phase === 'prep' && S.wave === Math.floor(waves() / 2) && overlay.hidden && !paused) {
     const id = 'mid' + S.season;
     if (SCENES[id] && !midTried[id]) { midTried[id] = true; selected = null; scene(id, () => { overlay.hidden = true; renderSheet(); }); }
   }
@@ -4906,6 +5041,7 @@ function step(now) {
     sound.fromEvents(S.events);
     barkFrom(S.events);
     if (has('leak')) bump(hud.embers, 'hurt');
+    if (has('capstone') && sound.play) sound.play('levelup');
     if (has('bossenter') && S.boss) bossBanner(S.boss.type);
     // A short buzz when the hearth is hit, a longer one for a boss. Turned off in Settings.
     if (buzzOn && typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -4919,8 +5055,12 @@ function step(now) {
     else if (market || seasonEnd) logWaveEnd(seasonEnd ? 'held, season over' : 'held');
     if (market && !ended) showMarket();
     if (bossCard) showBossCard();
-    if (seasonEnd) { selected = null; renderSheet(); scene('held' + S.season, showSeasonEnd); }
-    if (ended) { selected = null; renderSheet(); if (S.phase === 'won' && !S.night) scene('yearheld', showEnd); else showEnd(); }
+    if (seasonEnd) { selected = null; renderSheet(); const sn = S.season; endWait = { at: now + END_WAIT, fn: () => scene('held' + sn, showSeasonEnd) }; }
+    if (ended) {
+      selected = null; renderSheet();
+      if (S.phase === 'won') endWait = { at: now + END_WAIT, fn: () => { if (!S.night) scene('yearheld', showEnd); else showEnd(); } };
+      else showEnd();
+    }
   }
   flyCoins();
   if (overlay.hidden && sound.hasMusic()) {
@@ -4958,4 +5098,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 
 
 // For checks in a test browser only (?debug in the address): a look at the running game.
-try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet, showHeroes, showSheet, readSave, saveFileText }; } catch { /* not a browser */ }
+try { if (typeof location !== 'undefined' && /[?&]debug\b/.test(location.search || '')) window.__dtr = { get S() { return S; }, toScreen, cellCenter, showCameoCard, cameoDeed, showTalents, showHamlet, showHeroes, showSheet, readSave, saveFileText, build, upgrade, startWave, renderPop, get endWait() { return endWait; }, sel: (t) => { selected = { tower: t }; renderSheet(); } }; } catch { /* not a browser */ }

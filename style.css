@@ -1970,3 +1970,39 @@ body.wide #ahead:not([hidden]) { display: flex; flex-direction: column; gap: 4px
 #pop .ring .rbtn .rcombo { position: absolute; top: -8px; right: -8px; width: 26px; height: 26px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); pointer-events: none; }
 .panel.loadpanel.dlg { max-width: 560px; width: 100%; }
 .loadpanel .dfoot .frow { display: flex; gap: 10px; justify-content: center; }
+
+/* v0.56: circles stay circles in Safari too (Eric, 26 Dec: hero and power rings and selected portraits drew as large ovals).
+   Safari can draw a button with its own native look, can shrink a fixed-size picture in a flex row, and can let a picture's own
+   shape win over aspect-ratio. So: no native look, fixed circles never shrink, pictures inside a ring are pinned to it,
+   and the hero pick sizes its portrait from its own column width for both sides. */
+button { -webkit-appearance: none; appearance: none; }
+#spells .spell { flex: none; box-sizing: border-box; aspect-ratio: auto; }
+#spells .spell img, #spells .spell:not(.hero) img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; max-width: none; }
+#spells .spell.hero .hface { inset: 0; width: 100%; height: 100%; }
+.portrait, .ystop .ypic, #bossbanner img, .replaypic, .tnode .tpic, .talpic, .heropanel .herocard .hpic, #cameocard .ccpic, .talentpanel.v41 .ttab img,
+.talentpanel.v41 .tlpic, .hchip img, .trpic, .jpic, .fork .fpic, #pausecard .pgo .trpic, .mappic, .foepic { flex-shrink: 0; }
+.heropanel .herocard .hpic { object-fit: cover; }
+.hpick { min-width: 0; }
+.hpick img { --pp: 84px; display: block; flex: none; width: min(var(--pp), 100%); height: auto; min-height: 0; max-height: none; aspect-ratio: 1 / 1; }
+.heropick .hpick img { --pp: 96px; }
+@media (max-height: 560px) and (orientation: landscape) { .heropick .hpick img { --pp: 56px; } }
+.tchip { max-width: 52px; }
+/* v0.56: a tapped foe's card, with its life left (Eric, 26 Dec). */
+.foelook .olife { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.foelook .olifebar { flex: none; width: 110px; height: 7px; border-radius: 4px; background: rgba(0,0,0,.35); overflow: hidden; box-shadow: inset 0 0 0 1px rgba(0,0,0,.4); }
+.foelook .olifebar i { display: block; height: 100%; background: linear-gradient(#e07a5c, #b8452f); }
+.foelook .olifen { font: 700 12px Nunito, sans-serif; min-width: 64px; }
+.foelook .ofact { font: 600 12px Nunito, sans-serif; opacity: .85; }
+/* v0.56: the tip over a combo link's token. */
+#cbtip { position: fixed; z-index: 7; width: 240px; padding: 8px 11px 7px; border-radius: 10px; background: linear-gradient(#fbf1d8, #efdfb9); color: #2b2118; border: 2px solid #c9962e; box-shadow: 0 6px 18px rgba(0,0,0,.5); pointer-events: none; zoom: var(--ui, 1); }
+#cbtip[hidden] { display: none; }
+#cbtip p { margin: 0 0 3px; font: 600 13px/1.3 Nunito, sans-serif; }
+#cbtip .cbname { display: flex; align-items: center; gap: 6px; font: 400 16px Lilita, Nunito, sans-serif; color: #5a3614; }
+#cbtip .cbname img { width: 24px; height: 24px; flex: none; border-radius: 50%; object-fit: cover; }
+#cbtip .cbnext { color: #7a5a30; font-size: 12px; }
+/* v0.56: a tower's capstone and its experience. */
+.rcard .ocap { margin: 4px 0 2px; }
+.rcard .ocap p { margin: 0 0 3px; font-size: 12.5px; line-height: 1.3; }
+.rcard .ocapbar { display: inline-block; vertical-align: middle; width: 96px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.18); overflow: hidden; margin-right: 6px; }
+.rcard .ocapbar i { display: block; height: 100%; background: linear-gradient(90deg, #c9962e, #f2cf6e); }
+.rcard .ocapn { font: 700 11px Nunito, sans-serif; color: #7a5a30; vertical-align: middle; }

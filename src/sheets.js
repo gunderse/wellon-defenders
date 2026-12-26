@@ -43,7 +43,7 @@ export const SHEETS = {
    "A green jerkin with faded gold thread, patched with black",
    "A long, travel-stained black wool cape"
   ],
-  "looks": "A kind, tired face, tousled dark-brown hair, light stubble, hazel-grey eyes.",
+  "looks": "A kind, tired face, tousled dark-brown hair, light stubble, hazel-gray eyes.",
   "traits": [
    [
     "Ideal",
@@ -98,7 +98,7 @@ export const SHEETS = {
    "A small leather pouch on a cord, holding the ember",
    "Leather braces over a tan wool tunic"
   ],
-  "looks": "Close-cropped brown beard flecked with grey, grey-blue eyes, forearms scarred by the forge.",
+  "looks": "Close-cropped brown beard flecked with gray, gray-blue eyes, forearms scarred by the forge.",
   "traits": [
    [
     "Ideal",
@@ -137,7 +137,7 @@ export const SHEETS = {
   "quote": "When I play, people remember who they were. Lovely, isn’t it? Play on, I say.",
   "tale": [
    "Simonus woke in a field four years ago with a lute and nothing else. He has never once wondered why. Ouldeon has.",
-   "When he plays, the people listening remember who they were, even the grey ones on the road, for a moment. He calls it a gift and plays on."
+   "When he plays, the people listening remember who they were, even the gray ones on the road, for a moment. He calls it a gift and plays on."
   ],
   "scores": {
    "might": 10,
@@ -150,7 +150,7 @@ export const SHEETS = {
   "gear": [
    "A pale teardrop lute with a carved rosette, SIMON gouged into its back",
    "A plum-purple linen tunic",
-   "A patchwork grey-brown wool cloak with a brass clasp",
+   "A patchwork gray-brown wool cloak with a brass clasp",
    "Brown knee boots"
   ],
   "looks": "Short, roughly cut black hair, brown eyes, no facial hair, a calm half-smile.",
@@ -264,7 +264,7 @@ export const SHEETS = {
    "A long brown leather frock coat with brass buttons",
    "A gold ring"
   ],
-  "looks": "Wiry, long grey-streaked hair, a short grey goatee, warm brown eyes, a big grin.",
+  "looks": "Wiry, long gray-streaked hair, a short gray goatee, warm brown eyes, a big grin.",
   "traits": [
    [
     "Ideal",

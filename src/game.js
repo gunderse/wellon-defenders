@@ -1,6 +1,6 @@
 // Defend the Realm: game rules with no drawing, so they can be tested on their own.
 
-export const VERSION = '0.55.0';
+export const VERSION = '0.56.0';
 export const W = 360;
 export const H = 640;
 
@@ -39,7 +39,7 @@ export const TOWERS = {
     name: 'Watch post', cost: 40, range: 95, cooldown: 0.8, damage: 4,
     blurb: 'Steady arrows at the foremost enemy',
     upgrade: { cost: 50, name: 'Iron-tipped', range: 105, damage: 7, blurb: 'Harder arrows, a little further' },
-    masters: [{ cost: 120, name: 'Yew longbows', range: 115, damage: 12, cooldown: 0.7, blurb: 'Long bows of hill yew: hard, fast arrows' }, { cost: 120, name: 'Fire arrows', range: 105, damage: 8, burn: { dps: 6, time: 2.5 }, blurb: 'Arrows that set their mark burning; fire ignores armour' }],
+    masters: [{ cost: 120, name: 'Yew longbows', range: 115, damage: 12, cooldown: 0.7, blurb: 'Long bows of hill yew: hard, fast arrows' }, { cost: 120, name: 'Fire arrows', range: 105, damage: 8, burn: { dps: 6, time: 2.5 }, blurb: 'Arrows that set their mark burning; fire ignores armor' }],
   },
   signal: {
     name: 'Signal tower', cost: 50, range: 80, cooldown: 2.4, damage: 3, stun: 1.3,
@@ -58,7 +58,7 @@ export const TOWERS = {
   // The three below come from the market. Their numbers and names are drafts.
   forge: {
     name: 'Ember forge', cost: 75, range: 90, cooldown: 1.6, damage: 3, burn: { dps: 4, time: 3 },
-    blurb: 'Throws embers that set the foremost enemy burning; fire ignores armour',
+    blurb: 'Throws embers that set the foremost enemy burning; fire ignores armor',
     upgrade: { cost: 60, name: 'Second anvil', range: 100, damage: 5, burn: { dps: 8, time: 3.5 }, blurb: 'Hotter fire that burns longer' },
     masters: [{ cost: 130, name: 'Great bellows', range: 110, damage: 8, burn: { dps: 15, time: 4 }, blurb: 'White-hot embers' }, { cost: 130, name: 'Ember rain', range: 100, damage: 5, burn: { dps: 9, time: 3 }, splash: 40, blurb: 'Embers burst and set everything close by burning' }],
   },
@@ -78,10 +78,12 @@ export const TOWERS = {
   // (not bosses, not Augers in the air) and fights it; a man who falls comes back after `respawn` seconds.
   // Its numbers and names are drafts.
   garrison: {
-    name: 'Village garrison', cost: 65, range: 75, men: 2, mhp: 30, mdps: 6, respawn: 8,
-    blurb: 'Sends militiamen to hold the road; each stops one walker and fights it',
-    upgrade: { cost: 55, name: 'Pikes and shields', men: 3, mhp: 45, mdps: 8, blurb: 'Three men, tougher and harder-hitting' },
-    masters: [{ cost: 120, name: 'Old soldiers', men: 3, mhp: 90, mdps: 14, blurb: 'Veterans who hold even golems a long while' }, { cost: 120, name: 'Muster bell', men: 4, mhp: 50, mdps: 9, respawn: 4, blurb: 'Four men, and the fallen come back twice as fast' }],
+    // v0.56 (Eric, 26 Dec): the men can be moved along the road in reach, and the master paths are a
+    // choice of men who hold the road or bowmen who shoot; all a little weaker than before. Drafts.
+    name: 'Village garrison', cost: 65, range: 75, men: 2, mhp: 27, mdps: 5.5, respawn: 8,
+    blurb: 'Sends militiamen to hold the road; each stops one walker and fights it. Move them along the road in reach',
+    upgrade: { cost: 55, name: 'Pikes and shields', men: 3, mhp: 40, mdps: 7.5, blurb: 'Three men, tougher and harder-hitting' },
+    masters: [{ cost: 120, name: 'Old soldiers', men: 3, mhp: 80, mdps: 12.5, blurb: 'Veterans who hold the road, even golems, a long while' }, { cost: 120, name: 'Bowmen', men: 3, mhp: 40, mdps: 7, respawn: 6, bows: 70, blurb: 'Three bowmen on the road: they hold no one, but shoot whatever comes within 70' }],
   },
 };
 export const PASSIVE = { cairn: true, lamp: true }; // towers that never shoot
@@ -189,7 +191,7 @@ Object.assign(HEROES, {
   },
   fox: {
     name: 'The Fox', title: 'Nobleman by day, thief by night', hp: 90, dps: 11, holds: 1, sheet: { str: 3, agi: 10, lore: 4 }, thief: 3, reach: 0, boost: 0, respawn: 10, regen: 8, speed: 185, dodge: 0.4, gaps: true,
-    blurb: 'A thief, not a soldier: fast, slippery (dodges two blows in five), knives that find the gaps in armour, and every foe The Fox turns back leaves 3 crowns behind.',
+    blurb: 'A thief, not a soldier: fast, slippery (dodges two blows in five), knives that find the gaps in armor, and every foe The Fox turns back leaves 3 crowns behind.',
     skill: { name: 'Smoke and knives', kind: 'smoke', cool: 34, time: 3, burst: 24, radius: 80, stun: 2, loot: 2, icon: 'ic-sk-smoke',
       blurb: 'Smoke over the road: every foe in reach stands lost for 2 seconds, nicked by a knife, and drops 2 crowns' },
     levels: 5, killsPer: 10,
@@ -382,7 +384,7 @@ function heroFight(S, dt) {
   h.swing = (h.swing || 0) + dt;
   const e = held[0]; // he fights one at a time and holds the other
   const def = ENEMIES[e.type];
-  // The Fox's knives find the gaps in armour (balance 20 Dec: Ironmonth's golems and Dreid ended most Fox years on Hard).
+  // The Fox's knives find the gaps in armor (balance 20 Dec: Ironmonth's golems and Dreid ended most Fox years on Hard).
   const harm = hs.dps * dt * (hs.gaps ? 1 : Math.max(0.35, 1 - (def.armor || 0) * 0.1)) * (1 + (e.expose || 0));
   e.hp -= harm; h.dealt += harm; e.by = h;
   if (e.hp <= 0) fell(S, e);
@@ -408,7 +410,7 @@ export const ENEMIES = {
   auger: { name: 'Auger', plural: 'Augers', hp: 13, speed: 40, reward: 5, harm: 1, hop: { every: 150, len: 110, mul: 2.6 } },
   greatauger: { name: 'The great brown Auger', hp: 900, speed: 15, reward: 100, harm: 5, boss: true, stunMul: 0.4, grow: false,
     hop: { every: 240, len: 90, mul: 2.2 }, calls: { every: 7, count: 2, type: 'auger' } },
-  // Stone golems: slow and armoured. Each hit loses `armor` points, down to 1; ballista bolts pierce some of it.
+  // Stone golems: slow and armored. Each hit loses `armor` points, down to 1; ballista bolts pierce some of it.
   golem: { name: 'Stone golem', plural: 'stone golems', hp: 55, speed: 19, reward: 12, harm: 2, armor: 3, stunMul: 0.6 },
   dreid: { name: 'Dreid', hp: 1350, speed: 13, reward: 140, harm: 5, boss: true, stunMul: 0.4, grow: false, armor: 2,
     calls: { every: 9, count: 1, type: 'golem' } },
@@ -416,11 +418,11 @@ export const ENEMIES = {
     calls: { every: 6, count: 3, type: 'processed' } },
 };
 // Three more foes (v0.31, names and numbers are drafts):
-// Wither hounds run in packs, fast and frail. Grey menders walk among the others and mend them.
+// Wither hounds run in packs, fast and frail. Gray menders walk among the others and mend them.
 // Ironclads wear hydrium plate like Vile's: slow, and only heavy blows or fire get through.
 Object.assign(ENEMIES, {
   hound: { name: 'Wither hound', plural: 'Wither hounds', hp: 8, speed: 66, reward: 3, harm: 1, blow: 3 },
-  mender: { name: 'Grey mender', plural: 'grey menders', hp: 26, speed: 25, reward: 10, harm: 1, heals: { every: 1.8, share: 0.05, radius: 50 } },
+  mender: { name: 'Gray mender', plural: 'gray menders', hp: 26, speed: 25, reward: 10, harm: 1, heals: { every: 1.8, share: 0.05, radius: 50 } },
   ironclad: { name: 'Ironclad', plural: 'ironclads', hp: 46, speed: 21, reward: 15, harm: 2, armor: 4, stunMul: 0.7, blow: 10 },
   // Wither shades (v0.54, Eric 24 Dec asked for invisible foes; name and numbers are drafts): unseen
   // on the road. Towers can aim at one only while it is seen: in a lamplighter's light, close to the
@@ -433,7 +435,7 @@ export const unseen = (e) => !!(ENEMIES[e.type].veil && !e.seen);
 ENEMIES.processed.plural = 'Processed';
 ENEMIES.deserter.plural = 'deserters';
 
-// A run is a year of seasons, each five waves with a boss in the last; towers stay
+// A run is a year of seasons, each ten waves and then a boss (v0.56); towers stay
 // put from one season to the next. A group is [enemy, count, gap, delay].
 export const SEASONS = [
   {
@@ -508,12 +510,13 @@ export function nightSeason(n) {
   const deep = SEASONS[SEASONS.length - 1];
   const more = 1 + 0.1 * n; // more of everything each night
   const boss = NIGHT_BOSSES[(n - 1) % NIGHT_BOSSES.length];
-  const bossWave = SEASONS.find((s) => s.waves[s.waves.length - 1].boss === boss).waves[4];
+  const from = SEASONS.find((s) => s.waves[s.waves.length - 1].boss === boss);
+  const bossWave = from.waves[from.waves.length - 1];
   const scale = (groups) => groups.map(([t, c, gap, delay]) => [t, ENEMIES[t].boss ? 1 : Math.round(c * more), gap / Math.sqrt(more), delay]);
   const sn = {
     name: n === 1 ? 'The Long Night' : `The Long Night, ${n}`,
     night: n,
-    waves: [...deep.waves.slice(0, 4).map((w) => ({ groups: scale(w.groups) })), { boss, groups: scale(bossWave.groups) }],
+    waves: [...(deep.oldWaves || deep.waves).slice(0, 4).map((w) => ({ groups: scale(w.groups) })), { boss, groups: scale(bossWave.groups) }],
     hpMul: deep.hpMul * (1 + 0.2 * n),
     growth: deep.growth,
     bossHp: Math.round(3000 * (1 + 0.4 * (n - 1))), // every boss comes back as strong as Vile, and more each night
@@ -834,7 +837,7 @@ export const STAGES = {
 Object.assign(STAGES, {
   saltmere: {
     name: 'Saltmere Docks', after: 0, look: 0, boss: 'breck', hero: 'pike',
-    blurb: "Pike Daggert's harbour. Breck wants the Wren's cargo, and the deserters have come by the quay.",
+    blurb: "Pike Daggert's harbor. Breck wants the Wren's cargo, and the deserters have come by the quay.",
     rule: "The Wren rides at anchor: every 16 seconds her cannon fires on the thickest part of the road.",
     road: [['L', 3], ['D', 3], ['L', 4], ['D', 2], ['R', 6], ['D', 3], ['L', 6], ['D', 5]],
     rules: { broadside: { every: 16, burst: 26, radius: 60 } },
@@ -849,7 +852,7 @@ Object.assign(STAGES, {
   ruins: {
     name: 'The Forestman Ruins', after: 1, look: 1, boss: 'greatauger', hero: 'gideon',
     blurb: "What is left of Gideon's people: rope bridges, burnt platforms, and an Auger nest in the tallest tree.",
-    rule: 'Old forestman cover: every tower reaches 15% further. Grey menders walk with the dead.',
+    rule: 'Old forestman cover: every tower reaches 15% further. Gray menders walk with the dead.',
     road: [['D', 3], ['L', 5], ['D', 3], ['R', 4], ['D', 3], ['L', 6], ['D', 4]],
     rules: { reach: 0.15 },
     sn: { hpMul: 2.2, growth: 0.5, waveBonus: 22, waves: [
@@ -885,6 +888,35 @@ for (const id of STAGE_ORDER) {
   const st = STAGES[id], base = SEASONS[st.look];
   for (const [k, v] of Object.entries({ name: st.name, startBonus: base.startBonus, mend: base.mend })) if (st.sn[k] === undefined) st.sn[k] = v;
 }
+// v0.56 (Eric, 26 Dec): ten waves in every zone before its boss, in place of four or five. The ten are
+// spread from the zone's own waves in order, each of the old ones twice or so, the first of a pair a
+// little smaller. Foes still grow across the zone by as much as they did over the old waves (span).
+export const ZONE_WAVES = 10;
+function spreadWaves(sn) {
+  if (sn.spread) return;
+  const boss = sn.waves[sn.waves.length - 1], plain = sn.waves.slice(0, -1), k = plain.length;
+  sn.oldWaves = sn.waves;
+  sn.span = k; // the boss wave's index in the old list
+  const out = [];
+  let prev = -1;
+  for (let i = 0; i < ZONE_WAVES; i++) {
+    const j = Math.min(k - 1, Math.round((i * (k - 1)) / (ZONE_WAVES - 1)));
+    // The first waves of a zone come lighter, while the few towers kept from the last are joined by new ones.
+    const m = (j === prev ? 1 : 0.85) * (i < 4 ? 0.7 + 0.075 * i : 1);
+    prev = j;
+    out.push({ ...plain[j], groups: plain[j].groups.map(([t, c, gap, delay]) => [t, Math.max(1, Math.round(c * m)), gap, delay]) });
+  }
+  sn.waves = [...out, boss];
+  sn.spread = true;
+}
+for (const sn of SEASONS) spreadWaves(sn);
+for (const id of STAGE_ORDER) spreadWaves(STAGES[id].sn);
+// How far through its zone a wave stands, counted in the old waves, for the foes' growth.
+export const waveStep = (S, sn) => (sn.span ? (S.wave * sn.span) / (sn.waves.length - 1) : S.wave);
+// v0.56 (Eric, 26 Dec): a new zone keeps only a few towers from the last: 3 on Gentle, 1 on Steady,
+// none on Hard. The best ones stay; the rest are packed up for half their worth. Drafts.
+export const KEEP_TOWERS = { gentle: 3, steady: 1, hard: 0 };
+export const KEEP_PAYBACK = 0.5;
 // Challenges for a season or stage that has been held once. Drafts.
 export const CHALLENGES = {
   heroic: { name: 'Heroic', blurb: 'The hearth holds one ember, and every foe is a tenth tougher.' },
@@ -980,6 +1012,7 @@ export function nextSeason(S, pick = 'main') {
   S.heroGuard = (S.tal || {}).heroGuard || 0;
   if ((S.tal || {}).favour) S.freeTower = true;
   if (S.mode === 'season' && (SEASON_ROADS[S.season] || S.stage || was)) { moveRoad(S); if (S.hero) { const k = S.hero.kills; S.hero = makeHero(S, S.hero.kind); S.hero.kills = k; } }
+  if (S.mode === 'season' && S.replay === undefined) keepFew(S);
   else if (sn.newGround && !S.openGround) {
     const at = SEASON_SPOTS.slice((S.season - 2) * sn.newGround, (S.season - 1) * sn.newGround);
     for (const [c, r] of at) S.spots.add(key(c, r));
@@ -989,6 +1022,16 @@ export function nextSeason(S, pick = 'main') {
   return true;
 }
 
+function keepFew(S) {
+  const n = KEEP_TOWERS[S.diff] ?? KEEP_TOWERS.steady;
+  if (S.towers.length <= n) return;
+  const ranked = [...S.towers].sort((a, b) => towerWorth(b) - towerWorth(a) || (b.dealt || 0) - (a.dealt || 0));
+  const keep = new Set(ranked.slice(0, n));
+  let back = 0;
+  S.towers = S.towers.filter((t) => { if (keep.has(t)) return true; back += Math.round(towerWorth(t) * KEEP_PAYBACK); return false; });
+  S.crowns += back;
+  S.packedBack = back;
+}
 // The road takes its new line as a season turns. Towers standing where the new road runs
 // are packed up and paid back in full; until the first wave, any tower can be demolished for
 // its full worth, so it can be moved to the new road.
@@ -1114,7 +1157,7 @@ export function clearRoad(S) {
 function finishRoad(S, paid = true) {
   S.refund = paid ? tilesLeft(S) * ROAD.refund : 0;
   S.crowns += S.refund;
-  // Enemies walk in from beyond the east edge, then along the centre of each tile.
+  // Enemies walk in from beyond the east edge, then along the center of each tile.
   const pts = [[W + 30, cellCenter(...GATE)[1]], ...S.road.map(([c, r]) => cellCenter(c, r))];
   const segs = [];
   let len = 0;
@@ -1193,7 +1236,7 @@ function setFork(S) {
   S.fork = null;
   const f = findFork(S.road, S.roadSet);
   if (!f) return;
-  const ctr = (k) => S.path.pts[k + 1]; // road tile k's centre on the path (pts[0] is beyond the gate)
+  const ctr = (k) => S.path.pts[k + 1]; // road tile k's center on the path (pts[0] is beyond the gate)
   const alt = polyline([ctr(f.i), ...f.cells.map(([c, r]) => cellCenter(c, r)), ctr(f.j)]);
   const dA = S.path.segs[f.i].start + S.path.segs[f.i].len, dB = S.path.segs[f.j].start + S.path.segs[f.j].len;
   S.fork = { i: f.i, j: f.j, cells: f.cells, alt, dA, dB };
@@ -1218,6 +1261,35 @@ export function pointAt(S, d) {
 
 // ---------- towers ----------
 
+// ---------- capstones (v0.56, Eric 26 Dec; names and numbers are drafts) ----------
+// Every tower earns experience as it strikes. Enough of it unlocks the tower's own capstone, in three
+// ranks, each needing more than the last, more again later in the year and on harder settings.
+export const CAPSTONES = {
+  watch: { name: 'Eagle eye', blurb: (r) => `arrows hit ${10 * r}% harder and reach ${5 * r} further`, apply: (d, r) => { d.damage *= 1 + 0.1 * r; d.range += 5 * r; } },
+  signal: { name: 'Thunder bell', blurb: (r) => `bursts hurt ${50 * r}% more`, apply: (d, r) => { d.damage *= 1 + 0.5 * r; } },
+  ballista: { name: 'Skewer', blurb: (r) => `bolts pierce ${r} more ${r === 1 ? 'foe' : 'foes'} and hit ${5 * r}% harder`, apply: (d, r) => { d.pierce += r; d.damage *= 1 + 0.05 * r; } },
+  forge: { name: 'White heat', blurb: (r) => `fire burns ${20 * r}% hotter and ${r / 2} seconds longer`, apply: (d, r) => { if (d.burn) d.burn = { ...d.burn, dps: d.burn.dps * (1 + 0.2 * r), time: d.burn.time + r / 2 }; } },
+  cairn: { name: 'Deep roots', blurb: (r) => `towers nearby reload ${4 * r}% faster still, ${8 * r} further off`, apply: (d, r) => { d.aura += 0.04 * r; d.range += 8 * r; } },
+  lamp: { name: 'Long-night lamp', blurb: (r) => `${4 * r}% slower again, ${6 * r} further`, apply: (d, r) => { d.slow = Math.min(0.75, d.slow + 0.04 * r); d.range += 6 * r; } },
+  garrison: { name: 'Shield wall', blurb: (r) => `the men have ${20 * r}% more life${r >= 3 ? ', and one more stands' : ''}`, apply: (d, r) => { d.mhp = Math.round(d.mhp * (1 + 0.2 * r)); if (r >= 3) d.men += 1; } },
+};
+// Experience a strike earns, by tower (a signal burst earns a little for each foe it hits).
+const XP_PER = { watch: 1, signal: 0.4, ballista: 2.5, forge: 1.2, garrison: 1, cairn: 1, lamp: 1 };
+export const CAP_NEED = [70, 200, 450];
+const CAP_DIFF = { gentle: 0.8, steady: 1, hard: 1.25 };
+export const capNeed = (S, r) => Math.round(CAP_NEED[r - 1] * (1 + 0.35 * Math.min(4, (S && S.season) || 0)) * (CAP_DIFF[S && S.diff] || 1));
+export function gainXp(S, t, n) {
+  if (!t || !TOWERS[t.kind] || !(n > 0)) return;
+  t.xp = (t.xp || 0) + n * (XP_PER[t.kind] || 1);
+  const r = t.cap || 0;
+  if (r < 3 && t.xp >= capNeed(S, r + 1)) {
+    t.cap = r + 1;
+    t.xp = 0; // each rank counts afresh
+    S.texts.push({ x: t.x, y: t.y - 38, text: `${CAPSTONES[t.kind].name} ${['I', 'II', 'III'][r]}`, t: 0, big: true, life: 1.8 });
+    S.events.push({ type: 'capstone', kind: t.kind, rank: r + 1 });
+  }
+}
+
 // A tower's numbers, with its upgrade and the season's market buffs.
 export function stats(t, S) {
   const base = TOWERS[t.kind];
@@ -1238,7 +1310,8 @@ export function stats(t, S) {
   if (tal.reach && d.range) d.range = Math.round(d.range * (1 + tal.reach));
   if (tal.dmg && d.damage) d.damage *= 1 + tal.dmg;
   if (tal.mhp && d.mhp) d.mhp = Math.round(d.mhp * (1 + tal.mhp));
-  if (S) for (const cb of combosOf(S, t)) cb.apply(d, t.kind);
+  if (S) for (const cb of combosOf(S, t)) cb.apply(d, t.kind, COMBO_TIERS[comboTier(t, cb.mate) - 1].mul);
+  if (t.cap > 0 && CAPSTONES[t.kind]) CAPSTONES[t.kind].apply(d, Math.min(3, t.cap));
   const chill = S && !S.buffs.warm ? seasonOf(S).chill || 1 : 1;
   d.cooldown *= chill;
   return d;
@@ -1248,17 +1321,27 @@ export function stats(t, S) {
 // Two kinds of tower standing close together each gain something. A pair counts when their
 // centres are within COMBO_R of each other (next door, corner to corner, or one square between).
 export const COMBO_R = 90;
+// v0.56 (Eric, 26 Dec: can links gain upgrades?): a link grows with its two towers. Linked at first;
+// Bound when both are upgraded, half as strong again; Sworn when both are at master level, twice as
+// strong. Names and numbers are drafts.
+export const COMBO_TIERS = [{ name: 'Linked', mul: 1 }, { name: 'Bound', mul: 1.5 }, { name: 'Sworn', mul: 2 }];
+export const comboTier = (a, b) => (a.level >= 3 && b.level >= 3 ? 3 : a.level >= 2 && b.level >= 2 ? 2 : 1);
 export const COMBOS = [
   { id: 'burning', name: 'Burning bolts', a: 'ballista', b: 'forge', blurb: 'The forge lights the ballista\'s bolts: each sets its mark burning',
-    apply: (d, k) => { if (k === 'ballista') d.burn = { dps: 7, time: 3 }; } },
+    grow: (m) => `bolts burn for ${Math.round(7 * m)} a second`,
+    apply: (d, k, m = 1) => { if (k === 'ballista') d.burn = { dps: 7 * m, time: 3 }; } },
   { id: 'marked', name: 'Marked by lantern', a: 'watch', b: 'lamp', blurb: 'Arrows find what the lamp shows: the watch post hits a fifth harder',
-    apply: (d, k) => { if (k === 'watch' && d.damage) d.damage *= 1.2; } },
+    grow: (m) => `the watch post hits ${Math.round(20 * m)}% harder`,
+    apply: (d, k, m = 1) => { if (k === 'watch' && d.damage) d.damage *= 1 + 0.2 * m; } },
   { id: 'chant', name: 'Ringing chant', a: 'signal', b: 'cairn', blurb: 'The keepers\' chant rings in the bells: stuns last half a second longer',
-    apply: (d, k) => { if (k === 'signal' && d.stun) d.stun += 0.5; } },
+    grow: (m) => `stuns last ${(0.5 * m).toFixed(2).replace(/0$/, '')} seconds longer`,
+    apply: (d, k, m = 1) => { if (k === 'signal' && d.stun) d.stun += 0.5 * m; } },
   { id: 'tempered', name: 'Tempered steel', a: 'garrison', b: 'forge', blurb: 'The forge mends the militia\'s blades: the men hit a quarter harder',
-    apply: (d, k) => { if (k === 'garrison' && d.mdps) d.mdps *= 1.25; } },
+    grow: (m) => `the men hit ${Math.round(25 * m)}% harder`,
+    apply: (d, k, m = 1) => { if (k === 'garrison' && d.mdps) d.mdps *= 1 + 0.25 * m; } },
   { id: 'spotters', name: 'Spotters', a: 'ballista', b: 'lamp', blurb: 'The lamp lights far targets: the ballista reaches 15% further',
-    apply: (d, k) => { if (k === 'ballista' && d.range) d.range = Math.round(d.range * 1.15); } },
+    grow: (m) => `the ballista reaches ${Math.round(15 * m)}% further`,
+    apply: (d, k, m = 1) => { if (k === 'ballista' && d.range) d.range = Math.round(d.range * (1 + 0.15 * m)); } },
 ];
 // The combos a tower is part of, worked out again only when towers are built or pulled down.
 export function combosOf(S, t) {
@@ -1365,10 +1448,17 @@ export function setAim(t, aim) {
 // stunned again for STUN_FREE seconds, so a chain of stuns can slow it but never stop it for good.
 // Stronger fixes (stuns wearing thinner each time) took too much from signal towers in the balance
 // runs. The number is a draft.
-export const STUN_FREE = 0.35;
+// v0.56 (Eric, 26 Dec: signal towers could still stun-lock): each stun also leaves a foe harder to
+// stun: STUN_RES.per more resistance a time, up to STUN_RES.max, wearing off at STUN_RES.fade a second
+// while it walks free. Drafts.
+export const STUN_FREE = 0.5;
+export const STUN_RES = { per: 0.2, max: 0.7, fade: 0.1 };
 export function stunFoe(e, amount) {
   if (e.free > 0) return;
-  e.stun = Math.max(e.stun, amount);
+  const got = amount * (1 - (e.sres || 0));
+  e.sres = Math.min(STUN_RES.max, (e.sres || 0) + STUN_RES.per);
+  if (got < 0.05) return;
+  e.stun = Math.max(e.stun, got);
   e.stunned = true;
 }
 export function pickTarget(t, list) {
@@ -1491,7 +1581,7 @@ export function callEarly(S) {
 function spawn(S, type, i, d = 0) {
   const def = ENEMIES[type];
   const sn = seasonOf(S);
-  const grow = def.grow === false ? (sn.bossHp && def.boss ? sn.bossHp / def.hp : 1) : sn.hpMul * (1 + sn.growth * S.wave);
+  const grow = def.grow === false ? (sn.bossHp && def.boss ? sn.bossHp / def.hp : 1) : sn.hpMul * (1 + sn.growth * waveStep(S, sn));
   const hp = Math.round((def.hp * grow + (def.boss ? 0 : i * 0.4)) * hpMulOf(S) * (S.tough || 1));
   const [x, y] = pointAt(S, d);
   const e = { type, d, x, y, hp, maxHp: hp, speed: def.speed * (S.speedMul || 1), stun: 0, hit: 0, dead: false, bob: Math.random() * 6, walk: 0, air: 0, call: 0 };
@@ -1655,13 +1745,13 @@ function damage(S, e, amount, pierce = 0, by = null) {
   amount = Math.round(soak(e, amount));
   if (!amount) return;
   e.hp -= amount;
-  if (by) { by.dealt = (by.dealt || 0) + amount; e.by = by; }
+  if (by) { by.dealt = (by.dealt || 0) + amount; e.by = by; if (by.c !== undefined) gainXp(S, by, 1); }
   e.hit = 0.12;
   S.texts.push({ x: e.x, y: e.y - 14, text: String(amount), t: 0 });
   if (e.hp <= 0) fell(S, e);
 }
 
-// Fire eats through armour, a little each frame.
+// Fire eats through armor, a little each frame.
 function burn(S, e, dt) {
   if (e.dead || !e.burn) return;
   e.burn.time -= dt;
@@ -1681,8 +1771,23 @@ export function musterOf(t, S) {
 }
 // Where a garrison's men stand: the nearest point of road in its reach, or null.
 export function postOf(S, t) {
+  if (Number.isFinite(t.rally) && t.rally >= 0 && t.rally <= S.path.len) {
+    const [x, y] = pointAt(S, t.rally);
+    if (Math.hypot(x - t.x, y - t.y) <= stats(t, S).range + 1) return t.rally;
+  }
   const p = nearestOnRoad(S, t.x, t.y);
   return p.off <= stats(t, S).range ? p.d : null;
+}
+// The player moves a garrison's men to a point on the road, if it's on the road and in the tower's reach.
+export function setRally(S, t, x, y) {
+  if (!POSTED[t.kind]) return false;
+  const p = nearestOnRoad(S, x, y);
+  if (p.off > 16) return false;
+  const [px, py] = pointAt(S, p.d);
+  if (Math.hypot(px - t.x, py - t.y) > stats(t, S).range) return false;
+  t.rally = Math.round(p.d * 10) / 10;
+  for (const e of S.enemies) if (e.heldBy === t) { e.heldBy = null; e.held = false; }
+  return true;
 }
 function garrisonPosts(S, dt) {
   const posts = [];
@@ -1697,7 +1802,7 @@ function garrisonPosts(S, dt) {
     }
     t.post = postOf(S, t);
     if (t.post === null) continue;
-    const up = men.filter((m) => m.hp > 0).length;
+    const up = d.bows ? 0 : men.filter((m) => m.hp > 0).length; // bowmen hold no one
     const n = S.enemies.filter((e) => !e.dead && e.heldBy === t).length;
     posts.push({ t, d: t.post, cap: up, n });
   }
@@ -1706,6 +1811,20 @@ function garrisonPosts(S, dt) {
 // Each standing man fights the walker he holds, and takes its blows; an idle man gets his breath back.
 function garrisonFight(S, p, dt) {
   const t = p.t, d = stats(t, S);
+  if (d.bows) { // bowmen: each standing man looses an arrow at the foe furthest on within his reach
+    const [px, py] = pointAt(S, p.d);
+    t.men.forEach((m, i) => {
+      if (m.hp <= 0) return;
+      m.cool = (m.cool || 0) - dt;
+      if (m.cool > 0) return;
+      const e = S.enemies.filter((x) => !x.dead && !unseen(x) && Math.hypot(x.x - px, x.y - py) <= d.bows).sort((a, b) => b.d - a.d)[i % 2];
+      const f = e || S.enemies.find((x) => !x.dead && !unseen(x) && Math.hypot(x.x - px, x.y - py) <= d.bows);
+      if (!f) return;
+      m.cool = 0.8;
+      S.shots.push({ x: px + (i - 1) * 9, y: py - 8, px: px + (i - 1) * 9, py: py - 8, target: f, damage: d.mdps * 0.8 * (S.time < (t.rallyUntil || 0) ? 2 : 1), by: t });
+    });
+    return;
+  }
   const held = S.enemies.filter((e) => !e.dead && e.heldBy === t && e.held);
   const men = t.men.filter((m) => m.hp > 0);
   men.forEach((m, i) => {
@@ -1715,6 +1834,7 @@ function garrisonFight(S, p, dt) {
     const harm = d.mdps * dt * (S.time < (t.rallyUntil || 0) ? 2 : 1) * Math.max(0.3, 1 - (def.armor || 0) * 0.12) * (1 + (e.expose || 0));
     e.hp -= harm;
     t.dealt = (t.dealt || 0) + harm;
+    gainXp(S, t, dt); // a man fighting earns a strike's worth each second
     e.by = t;
     if (e.hp <= 0) { fell(S, e); return; }
     if (e.stun > 0) return; // a stunned walker can't strike back
@@ -1803,6 +1923,7 @@ export function update(S, dt) {
           || S.towers.some((t) => Math.hypot(e.x - t.x, e.y - t.y) <= SHADE_SEEN.tower);
       }
       if (e.free > 0) e.free -= dt;
+      if (e.sres && !(e.stun > 0)) e.sres = Math.max(0, e.sres - STUN_RES.fade * dt);
       if (e.stun > 0) { e.stun -= dt; if (e.stun <= 0 && e.stunned) { e.stunned = false; e.free = STUN_FREE; } }
       else {
         const quick = (e.dash > 0 ? 1.6 : 1) * (e.under > 0 ? 1.25 : 1) * (e.haste > S.time ? 1.3 : 1);
@@ -1889,7 +2010,12 @@ export function update(S, dt) {
 
     const cairns = S.towers.filter((t) => t.kind === 'cairn').map((t) => [t, stats(t, S)]);
     for (const t of S.towers) {
-      if (PASSIVE[t.kind] || POSTED[t.kind]) { t.fired = Math.max(0, t.fired - dt); continue; }
+      if (PASSIVE[t.kind] || POSTED[t.kind]) {
+        t.fired = Math.max(0, t.fired - dt);
+        // A cairn or a lamp earns its experience by the seconds foes walk in its reach.
+        if (PASSIVE[t.kind]) { const rr = stats(t, S).range; if (S.enemies.some((e) => !e.dead && Math.hypot(e.x - t.x, e.y - t.y) <= rr)) gainXp(S, t, dt * 0.7); }
+        continue;
+      }
       const def = stats(t, S);
       // A keepers' cairn nearby speeds the reload; the best one counts, they don't stack.
       let aura = 0;
@@ -1995,6 +2121,7 @@ export function update(S, dt) {
         if (S.deedsRun && !S.deedsRun.seasonLeak) S.deedsRun.clean = true; // a whole season and nothing reached the hearth
         (S.stars ||= [])[S.season] = starsFor(S.seasonLost || 0);
         S.phase = isLastSeason(S) ? 'won' : 'turned';
+        S.texts.push({ x: W / 2, y: H / 2 - 46, text: (S.stage ? 'Held!' : sn.name + ' held!'), t: 0, big: true, life: 2.5 });
         S.events.push({ type: S.phase === 'won' ? 'won' : 'seasonend' });
       } else {
         S.wave++;
@@ -2016,7 +2143,7 @@ export function snapshot(S) {
     v: 1, season: S.season, wave: S.wave, phase: S.phase, crowns: S.crowns, embers: S.embers, maxEmbers: S.maxEmbers,
     unlocked: S.unlocked, buffs: S.buffs, freeTower: S.freeTower, spots: [...S.spots], extraLeft: S.extraLeft,
     bossOff: S.bossOff, offers: S.offers, rs: S.rs, killed: S.killed, leaked: S.leaked, spawned: S.spawned,
-    earned: S.earned, groundTaken: S.groundTaken || 0, freeMove: !!S.freeMove, night: S.night || 0, nightHeld: S.nightHeld || 0, keptPaid: S.keptPaid || 0, killedPaid: S.killedPaid || 0, renownPaid: S.renownPaid || 0, diff: S.diff, marketSize: S.marketSize || 3, deedsRun: S.deedsRun, recap: S.recap || [], stars: S.stars || [], seasonLost: S.seasonLost || 0, ...(S.replay !== undefined ? { replay: S.replay } : {}), tal: S.tal || {}, wardLeft: S.wardLeft || 0, heroGuard: S.heroGuard || 0, ...(S.stage ? { stage: S.stage } : {}), ...(S.stageMods ? { stageMods: S.stageMods } : {}), ptsGiven: S.ptsGiven || 0, ...(S.route ? { route: S.route } : {}), ...(S.challenge ? { challenge: S.challenge } : {}), tough: S.tough || 1, noSpells: !!S.noSpells, stealMul: S.stealMul || 1, speedMul: S.speedMul || 1, cheap: S.cheap || {}, ...(S.hero ? { hero: { kind: S.hero.kind, goal: S.hero.goal, kills: S.hero.kills || 0, dealt: Math.round(S.hero.dealt || 0) } } : {}), towers: S.towers.map((t) => [t.kind, t.c, t.r, t.level, t.aim || null, t.path || 0, t.kills || 0, Math.round(t.dealt || 0), t.mcost ?? null, t.xcost ?? null]),
+    earned: S.earned, groundTaken: S.groundTaken || 0, freeMove: !!S.freeMove, night: S.night || 0, nightHeld: S.nightHeld || 0, keptPaid: S.keptPaid || 0, killedPaid: S.killedPaid || 0, renownPaid: S.renownPaid || 0, diff: S.diff, marketSize: S.marketSize || 3, deedsRun: S.deedsRun, recap: S.recap || [], stars: S.stars || [], seasonLost: S.seasonLost || 0, ...(S.replay !== undefined ? { replay: S.replay } : {}), tal: S.tal || {}, wardLeft: S.wardLeft || 0, heroGuard: S.heroGuard || 0, ...(S.stage ? { stage: S.stage } : {}), ...(S.stageMods ? { stageMods: S.stageMods } : {}), ptsGiven: S.ptsGiven || 0, ...(S.route ? { route: S.route } : {}), ...(S.challenge ? { challenge: S.challenge } : {}), tough: S.tough || 1, noSpells: !!S.noSpells, stealMul: S.stealMul || 1, speedMul: S.speedMul || 1, cheap: S.cheap || {}, ...(S.hero ? { hero: { kind: S.hero.kind, goal: S.hero.goal, kills: S.hero.kills || 0, dealt: Math.round(S.hero.dealt || 0) } } : {}), towers: S.towers.map((t) => [t.kind, t.c, t.r, t.level, t.aim || null, t.path || 0, t.kills || 0, Math.round(t.dealt || 0), t.mcost ?? null, t.xcost ?? null, Number.isFinite(t.rally) ? t.rally : null, Math.round(t.xp || 0), t.cap || 0]),
   };
 }
 
@@ -2066,10 +2193,10 @@ function restoreRaw(snap) {
   // spot goes, and the tower is paid back in full.
   const forkCells = new Set(S.fork ? S.fork.cells.map(([c, r]) => key(c, r)) : []);
   for (const k of [...S.spots]) if (forkCells.has(k)) S.spots.delete(k);
-  for (const [kind, c, r, level, aim, path, kills, dealt, mcost, xcost] of snap.towers) {
+  for (const [kind, c, r, level, aim, path, kills, dealt, mcost, xcost, rally, xp, cap] of snap.towers) {
     if (forkCells.has(key(c, r)) && TOWERS[kind] && Number.isInteger(level) && level >= 1 && level <= 4) { try { S.crowns += towerWorth({ kind, level, path, mcost, xcost }); } catch { /* nothing to pay back */ } continue; }
     const [x, y] = cellCenter(c, r);
-    S.towers.push({ kind, c, r, x, y, cool: 0, pop: 1, fired: 0, level, ...(aim ? { aim } : {}), ...(path ? { path } : {}), kills: kills || 0, dealt: dealt || 0, ...(Number.isFinite(mcost) ? { mcost } : {}), ...(Number.isFinite(xcost) ? { xcost } : {}) });
+    S.towers.push({ kind, c, r, x, y, cool: 0, pop: 1, fired: 0, level, ...(aim ? { aim } : {}), ...(path ? { path } : {}), kills: kills || 0, dealt: dealt || 0, ...(Number.isFinite(mcost) ? { mcost } : {}), ...(Number.isFinite(xcost) ? { xcost } : {}), ...(Number.isFinite(rally) ? { rally } : {}), ...(Number.isFinite(xp) && xp > 0 ? { xp } : {}), ...(Number.isInteger(cap) && cap > 0 && cap <= 3 ? { cap } : {}) });
   }
   if (snap.hero && HEROES[snap.hero.kind]) {
     const h = makeHero(S, snap.hero.kind);
