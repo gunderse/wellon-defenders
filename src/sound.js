@@ -1,4 +1,4 @@
-// Sound, made in the browser with Web Audio: no sound files to download or cache.
+// Sound: Eric's recorded effects in sfx/, with sounds made in the browser with Web Audio as the fallback.
 // Every sound is a few short tones with a filter, kept soft so 3x speed doesn't become noise.
 // Where the browser has no Web Audio (or the tests), every call quietly does nothing.
 
@@ -18,6 +18,7 @@ function ensure() {
     master = ctx.createGain();
     master.gain.value = muted ? 0 : fxVol;
     master.connect(ctx.destination);
+    setTimeout(loadSfx, 0);
     // A little room: a soft echo under everything, so the sounds don't feel dry and boxed in.
     const send = ctx.createGain(), dl = ctx.createDelay(0.5), fb = ctx.createGain(), damp = ctx.createBiquadFilter();
     send.gain.value = 0.18; dl.delayTime.value = 0.13; fb.gain.value = 0.28; damp.type = 'lowpass'; damp.frequency.value = 1800;
@@ -297,6 +298,57 @@ const SOUNDS = {
   mandown: { gap: 0.4, play: () => tone({ type: 'triangle', f: 260, to: 150, len: 0.25, vol: 0.08, cut: 900 }) },
 };
 
+
+// Eric's recorded sound effects (27 Dec, the art kit's export/sfx): each made-in-the-browser sound above has a
+// recorded one here, [file, volume]. They load once sound starts; until one is ready, the old sound plays.
+export const SAMPLES = {
+  arrow: ['combat/bow-shot', 0.35],
+  bolt: ['combat/crossbow', 0.5],
+  burst: ['combat/explode', 0.45],
+  ember: ['magic/ignite', 0.4],
+  kill: ['combat/defeat-foe', 0.3],
+  leak: ['foes/gate-hit', 0.9],
+  build: ['build/hammer', 1],
+  upgrade: ['build/upgrade', 1],
+  pulldown: ['build/demolish', 1],
+  coin: ['coins/coin', 0.7],
+  wavestart: ['stings/wave', 1],
+  held: ['stings/held', 1],
+  boss: ['foes/boss', 1],
+  bossoff: ['foes/boss-down', 1],
+  call: ['foes/raid-horn', 0.6],
+  lost: ['stings/defeat', 1],
+  won: ['stings/victory', 1],
+  tap: ['ui/tap', 0.7],
+  emberfall: ['magic/emberfall', 1],
+  watch: ['combat/war-horn', 0.8],
+  anvil: ['build/anvil', 0.5],
+  heroskill: ['combat/slam', 0.9],
+  herodown: ['combat/fall', 1],
+  heroback: ['stings/respawn', 1],
+  ward: ['magic/ward', 1],
+  levelup: ['stings/level-up', 1],
+  ability: ['magic/learn', 0.8],
+  mend: ['magic/heal', 0.7],
+  mandown: ['combat/hurt', 0.5],
+};
+export const SFX_FILES = [...new Set(Object.values(SAMPLES).map((x) => x[0]))].map((n) => `sfx/${n}.mp3`);
+const bufs = new Map(); let sfxLoading = false;
+function loadSfx() {
+  if (sfxLoading || !ctx || typeof fetch !== 'function') return; sfxLoading = true;
+  const names = [...new Set(Object.values(SAMPLES).map((x) => x[0]))];
+  let i = 0;
+  const next = () => { const n = names[i++]; if (!n) return; fetch(`sfx/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((ab) => ab && new Promise((ok) => ctx.decodeAudioData(ab, ok, () => ok(null)))).then((b) => { if (b) bufs.set(n, b); }).catch(() => {}).then(next); };
+  for (let k = 0; k < 4; k++) next();
+}
+function playSample(name) {
+  const m = SAMPLES[name], b = m && bufs.get(m[0]);
+  if (!b) return false;
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = b; g.gain.value = m[1]; src.connect(g); g.connect(master); src.start(ctx.currentTime);
+  return true;
+}
+
 export function play(name) {
   if (muted || pausedAll || hiddenNow) return;
   const s = SOUNDS[name];
@@ -304,7 +356,7 @@ export function play(name) {
   const now = ctx.currentTime;
   if (lastAt[name] && now - lastAt[name] < s.gap) return;
   lastAt[name] = now;
-  try { s.play(); } catch { /* a browser without some node type: stay quiet */ }
+  try { if (!playSample(name)) s.play(); } catch { /* a browser without some node type: stay quiet */ }
 }
 
 // The game's events, turned into sounds. Called once a frame with that frame's events.

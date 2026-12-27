@@ -1,6 +1,7 @@
 // Keeps the game playable offline. Bump CACHE when shipping new files.
-const CACHE = 'defend-the-realm-v0.56.0';
-const FILES = ['./', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './src/sheets.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
+const CACHE = 'defend-the-realm-v0.56.1';
+const FILES = ['./sfx/build/anvil.mp3', './sfx/build/demolish.mp3', './sfx/build/hammer.mp3', './sfx/build/upgrade.mp3', './sfx/coins/coin.mp3', './sfx/combat/bow-shot.mp3', './sfx/combat/crossbow.mp3', './sfx/combat/defeat-foe.mp3', './sfx/combat/explode.mp3', './sfx/combat/fall.mp3', './sfx/combat/hurt.mp3', './sfx/combat/slam.mp3', './sfx/combat/war-horn.mp3', './sfx/foes/boss-down.mp3', './sfx/foes/boss.mp3', './sfx/foes/gate-hit.mp3', './sfx/foes/raid-horn.mp3', './sfx/magic/emberfall.mp3', './sfx/magic/heal.mp3', './sfx/magic/ignite.mp3', './sfx/magic/learn.mp3', './sfx/magic/ward.mp3', './sfx/stings/defeat.mp3', './sfx/stings/held.mp3', './sfx/stings/level-up.mp3', './sfx/stings/respawn.mp3', './sfx/stings/victory.mp3', './sfx/stings/wave.mp3', './sfx/ui/tap.mp3',
+  './', './index.html', './style.css', './src/main.js', './src/game.js', './src/hamlet.js', './src/sound.js', './src/story.js', './src/voices.js', './src/sheets.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
   './art/dtr-gate.webp',
   './art/fg-erwin.webp',
   './art/fg-erwin-act.webp',
