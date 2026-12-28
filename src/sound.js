@@ -285,6 +285,14 @@ const SOUNDS = {
   lost: { gap: 2, play: () => [294, 262, 220, 196].forEach((f, i) => tone({ type: 'triangle', f, len: 0.6, vol: 0.15, at: i * 0.28, cut: 1200 })) },
   won: { gap: 2, play: () => [392, 494, 587, 784, 587, 784].forEach((f, i) => tone({ type: 'triangle', f, len: 0.5, vol: 0.13, at: i * 0.13 })) },
   tap: { gap: 0.03, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
+  // Eric's village set (27 Dec): a book's leather cover, and each hamlet building's own sound when picked
+  book: { gap: 0.3, play: () => tone({ type: 'sine', f: 660, len: 0.05, vol: 0.05 }) },
+  'ham-counting': { gap: 0.25, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
+  'ham-smithy': { gap: 0.25, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
+  'ham-keepers': { gap: 0.25, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
+  'ham-forgeyard': { gap: 0.25, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
+  'ham-lamphall': { gap: 0.25, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
+  'ham-cross': { gap: 0.25, play: () => tone({ type: 'sine', f: 880, len: 0.04, vol: 0.06 }) },
   emberfall: { gap: 0.3, play: () => { noise({ len: 0.5, vol: 0.2, cut: 1600 }); tone({ type: 'sine', f: 110, to: 50, len: 0.5, vol: 0.3, cut: 500, at: 0.15 }); } },
   watch: { gap: 0.3, play: () => { tone({ type: 'sawtooth', f: 220, len: 0.45, vol: 0.08, cut: 1100 }); tone({ type: 'sawtooth', f: 330, len: 0.5, vol: 0.07, cut: 1100, at: 0.18 }); } },
   anvil: { gap: 0.2, play: () => bell(1040, 0, 0.09, 0.7) },
@@ -331,12 +339,21 @@ export const SAMPLES = {
   ability: ['magic/learn', 0.8],
   mend: ['magic/heal', 0.7],
   mandown: ['combat/hurt', 0.5],
+  book: ['books/leather-open', 0.7],
+  'ham-counting': ['coins/coins', 0.6],
+  'ham-smithy': ['buildings/blacksmith', 0.6, 1.5],
+  'ham-keepers': ['buildings/chapel', 0.55, 1.8],
+  'ham-forgeyard': ['build/anvil', 0.5],
+  'ham-lamphall': ['doors/wood-oak-open', 0.6, 1.4],
+  'ham-cross': ['buildings/market-stall', 0.6, 1.4],
 };
-export const SFX_FILES = [...new Set(Object.values(SAMPLES).map((x) => x[0]))].map((n) => `sfx/${n}.mp3`);
+// A quiet bed under the music while the hamlet's picture is open: Eric's farmyard.
+const BEDS = ['ambience/farmyard'];
+export const SFX_FILES = [...new Set([...Object.values(SAMPLES).map((x) => x[0]), ...BEDS])].map((n) => `sfx/${n}.mp3`);
 const bufs = new Map(); let sfxLoading = false;
 function loadSfx() {
   if (sfxLoading || !ctx || typeof fetch !== 'function') return; sfxLoading = true;
-  const names = [...new Set(Object.values(SAMPLES).map((x) => x[0]))];
+  const names = [...new Set([...Object.values(SAMPLES).map((x) => x[0]), ...BEDS])];
   let i = 0;
   const next = () => { const n = names[i++]; if (!n) return; fetch(`sfx/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((ab) => ab && new Promise((ok) => ctx.decodeAudioData(ab, ok, () => ok(null)))).then((b) => { if (b) bufs.set(n, b); }).catch(() => {}).then(next); };
   for (let k = 0; k < 4; k++) next();
@@ -345,8 +362,18 @@ function playSample(name) {
   const m = SAMPLES[name], b = m && bufs.get(m[0]);
   if (!b) return false;
   const src = ctx.createBufferSource(), g = ctx.createGain();
-  src.buffer = b; g.gain.value = m[1]; src.connect(g); g.connect(master); src.start(ctx.currentTime);
+  const t = ctx.currentTime; src.buffer = b; g.gain.value = m[1]; src.connect(g); g.connect(master); src.start(t);
+  if (m[2] && b.duration > m[2]) { g.gain.setValueAtTime(m[1], t + m[2] - 0.2); g.gain.linearRampToValueAtTime(0.0001, t + m[2]); src.stop(t + m[2] + 0.05); }
   return true;
+}
+let bedNow = null;
+export function bed(name) {
+  if (bedNow) { const o = bedNow; bedNow = null; try { o.g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); setTimeout(() => { try { o.src.stop(); } catch { /* gone */ } }, 2000); } catch { /* gone */ } }
+  if (!name || muted || !ensure()) return;
+  const b = bufs.get(name); if (!b) return;
+  const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = b; src.loop = true;
+  g.gain.value = 0; g.gain.setTargetAtTime(0.5, ctx.currentTime, 0.8); src.connect(g); g.connect(master); src.start(ctx.currentTime, Math.random() * b.duration);
+  bedNow = { src, g };
 }
 
 export function play(name) {

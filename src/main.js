@@ -1555,7 +1555,7 @@ function hamletScene(full = false) {
     scene.append(el('button', {
       class: 'lot' + (lv ? ' built' : '') + (ok ? ' afford' : '') + (hamPick === k ? ' picked' : ''),
       style: pct(x, y, 70), 'aria-label': `${b.name}, ${lv ? `level ${lv} of ${b.levels.length}` : 'not built yet'}`,
-      on: () => { hamPick = k; showHamlet(); },
+      on: () => { hamPick = k; sound.play('ham-' + k); showHamlet(); },
     }, kids));
   }
   if (!full) scene.append(el('button', { class: 'hzoom', 'aria-label': 'See the hamlet full screen', text: '\u2922', on: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); showHamletView(); } }));
@@ -1566,7 +1566,8 @@ function showHamletView() {
   const old = document.getElementById('hview'); if (old) old.remove();
   const port = window.innerHeight > window.innerWidth * 1.15;
   const v = el('div', { id: 'hview', class: port ? 'port' : '' });
-  const close = () => { v.remove(); removeEventListener('keydown', esc); };
+  const close = () => { v.remove(); removeEventListener('keydown', esc); sound.bed(null); };
+  sound.bed('ambience/farmyard');
   const esc = (e) => { if (e.key === 'Escape') close(); };
   addEventListener('keydown', esc);
   const sc = hamletScene(true);
@@ -1713,6 +1714,7 @@ function diffRow(after) {
 
 // Every deed, done or still to do.
 function showDeeds() {
+  sound.play('book');
   overlay.replaceChildren(
     dialog({ kicker: 'The hamlet remembers', title: 'Deeds', close: showHamlet, foot: [el('button', { class: 'primary', text: 'Back to the hamlet', on: showHamlet })], body: [
       el('div', { class: 'deeds' }, DEEDS.map((d) => {
@@ -2115,6 +2117,7 @@ function scene(id, then, force = false) {
 }
 // The hamlet's list of tales: every scene seen so far, to play again.
 function showTales(back = showHamlet) {
+  sound.play('book');
   overlay.replaceChildren(dialog({
     cls: 'talespanel', kicker: 'Told by the hearth', title: 'Tales', close: back,
     body: [el('div', { class: 'tales' }, TALE_ORDER.map((id) => {
@@ -4989,6 +4992,7 @@ function openFoe(type) {
   overlay.hidden = false;
 }
 function showLedger(back) {
+  sound.play('book');
   const kinds = Object.keys(FOES);
   overlay.replaceChildren(dialog({ kicker: 'What walks the road', title: "The Reeve's ledger", close: back, body: [
     el('p', { class: 'stats', text: `Met ${kinds.filter((k) => HAM.seen[k]).length} of ${kinds.length}` }),
