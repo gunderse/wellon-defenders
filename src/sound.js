@@ -340,12 +340,12 @@ export const SAMPLES = {
   mend: ['magic/heal', 0.7],
   mandown: ['combat/hurt', 0.5],
   book: ['books/leather-open', 0.7],
-  'ham-counting': ['coins/coins', 0.6],
-  'ham-smithy': ['buildings/blacksmith', 0.6, 1.5],
-  'ham-keepers': ['buildings/chapel', 0.55, 1.8],
+  'ham-counting': ['lr/select-counting', 0.7],
+  'ham-smithy': ['lr/select-forge', 0.65],
+  'ham-keepers': ['lr/select-keepers', 0.6],
   'ham-forgeyard': ['build/anvil', 0.5],
   'ham-lamphall': ['doors/wood-oak-open', 0.6, 1.4],
-  'ham-cross': ['buildings/market-stall', 0.6, 1.4],
+  'ham-cross': ['lr/select-market', 0.6],
 };
 // A quiet bed under the music while the hamlet's picture is open: Eric's farmyard.
 const BEDS = ['ambience/farmyard'];
