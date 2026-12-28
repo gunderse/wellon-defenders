@@ -2928,7 +2928,7 @@ function roadPath(target, pts) {
   target.lineTo(...pts[pts.length - 1]);
 }
 function drawBackground() {
-  const want = [S.road.length, S.fork ? S.fork.i + '-' + S.fork.j : '', S.season, S.wave, S.phase === 'road', vw, vh, dpr, scale, offX, offY, turned, [...S.spots].join(';')].join('|');
+  const want = [S.road.length, S.fork ? S.fork.i + '-' + S.fork.j : '', S.season, S.stage || '', S.wave, S.phase === 'road', vw, vh, dpr, scale, offX, offY, turned, [...S.spots].join(';')].join('|');
   if (want === bgKey && bg) return;
   bgKey = want;
   prepBudget = 1e9; // the ground is drawn once and kept, so every picture on it is made exactly
@@ -2988,7 +2988,11 @@ function drawBackground() {
 
   // At a fork both ways' worn edges go down first and both ways' dirt over them, so one way's
   // shadow never lies across the other where they meet (Eric, 26 Dec).
-  if (S.fork) {
+  if (g.getTransform && g.getTransform() && typeof document !== 'undefined' && document.createElement && roadTilesReady()) {
+    drawRoadTiles(g);
+    drawRoad(g, roadPoints(), 'tufts', S.fork ? S.fork.alt.pts : null);
+    if (S.fork) drawRoad(g, S.fork.alt.pts, 'tufts', roadPoints());
+  } else if (S.fork) {
     const main = roadPoints(), alt = S.fork.alt.pts;
     drawRoad(g, main, 'edge'); drawRoad(g, alt, 'edge');
     drawRoad(g, alt, 'top', main); drawRoad(g, main, 'top', alt);
@@ -3081,6 +3085,151 @@ function dirtTexture() {
   dirtTex = cv;
   return cv;
 }
+// ---------- painted road tiles (v0.57, Eric 27 Dec: "a good tile based system for all road types and
+// connections and joint types including seasons", transparent PNGs laid over the ground) ----------
+// Each road square is one tile: a straight, a corner, a T (where a fork leaves or rejoins), a
+// crossroads or an end, turned to fit. The art is painted for one way round (straights run left to
+// right; a corner joins the right and bottom edges; a T joins left, right and bottom; an end opens to
+// the right) and lit from straight above, so it can be turned. Each season has its own set of eight:
+// three straights, two corners, a T, a crossroads and an end. Files: art/rd-<set>-<piece>.webp, set gr, gd, ir, dc, or sn-fair, sn-snow, cb-fair, cb-snow.
+// Until all eight of a season's pieces are here, the road is drawn as before.
+const RT_SEASONS = ['gr', 'gd', 'ir', 'dc'];
+const RT_PIECES = ['st1', 'st2', 'st3', 'cn1', 'cn2', 'tj', 'x4', 'end'];
+const RT_DIRS = { E: [1, 0], S: [0, 1], W: [-1, 0], N: [0, -1] };
+const RT_TURN = ['E', 'S', 'W', 'N']; // a quarter turn clockwise takes each to the next
+// v0.57 (Eric, 27 Dec): stone roads for the better roads and cobbles for towns. Each comes in a fair
+// set and a snow set (Deepcold). The campaign's places pick their kind (Claude's draft): the towns and
+// the castle are cobbled, the bridge, the Holdfast and the old forestman ruins are stone, the rest dirt.
+const RT_KIND = { doves: 'cb', saltmere: 'cb', greyveil: 'cb', bridge: 'sn', holdfast: 'sn', ruins: 'sn' };
+const rtSeason = () => RT_SEASONS[Math.min(3, Math.max(0, S.season || 0))];
+// The sets to try, best first: the place's own kind, then the season's dirt.
+function rtSets() {
+  const se = rtSeason(), kind = S.stage && RT_KIND[S.stage];
+  return kind ? [`${kind}-${se === 'dc' ? 'snow' : 'fair'}`, se] : [se];
+}
+let rtSet = null; // the set being drawn with
+const RT_LOADED = new Set();
+function rtWant(n) {
+  if (ART[n] || typeof Image === 'undefined') return;
+  const img = new Image();
+  img.onload = () => { bgKey = ''; };
+  img.onerror = () => { img.failed = true; };
+  img.src = `art/${n}.webp`;
+  ART[n] = img;
+}
+function roadTilesReady() {
+  if (typeof window !== 'undefined' && /[?&]oldroad\b/.test(location.search || '')) return false;
+  for (const set of rtSets()) {
+    if (RT_LOADED.has(set)) { rtSet = set; return true; }
+    let all = true;
+    for (const p of RT_PIECES) { const n = `rd-${set}-${p}`; rtWant(n); if (!ready(n)) all = false; }
+    if (all) { RT_LOADED.add(set); rtSet = set; return true; }
+  }
+  return false;
+}
+// Which sides of each road square lead on: from the road's own order, the fork's far way and the gate.
+function roadLinks() {
+  const links = new Map();
+  const add = (c, r, d) => { const k = key(c, r); if (!links.has(k)) links.set(k, { c, r, d: new Set() }); if (d) links.get(k).d.add(d); };
+  const join = (a, b) => {
+    const dc = b[0] - a[0], dr = b[1] - a[1];
+    const da = Object.keys(RT_DIRS).find((k) => RT_DIRS[k][0] === dc && RT_DIRS[k][1] === dr);
+    if (!da) return; // not neighbours
+    add(a[0], a[1], da); add(b[0], b[1], RT_TURN[(RT_TURN.indexOf(da) + 2) % 4]);
+  };
+  const road = S.road;
+  if (!road.length) return links;
+  add(road[0][0], road[0][1], 'E'); // the road comes in past the gate from the east
+  for (let i = 1; i < road.length; i++) join(road[i - 1], road[i]);
+  if (road.length === 1) add(road[0][0], road[0][1]);
+  if (S.fork) {
+    const way = [road[S.fork.i], ...S.fork.cells, road[S.fork.j]];
+    for (let i = 1; i < way.length; i++) join(way[i - 1], way[i]);
+  }
+  return links;
+}
+// The piece and its quarter turns (clockwise) for a square that leads on to the sides in set d.
+function rtPiece(d, c, r) {
+  const has = (x) => d.has(x), n = d.size, h = hash(c, r);
+  const turnOf = (base) => RT_TURN.indexOf(base);
+  if (n >= 4) return { p: 'x4', q: h % 4 };
+  if (n === 3) { const miss = RT_TURN.find((x) => !has(x)); return { p: 'tj', q: (RT_TURN.indexOf(miss) + 1) % 4 }; } // the T's open side is N when unturned
+  if (n === 2) {
+    if ((has('E') && has('W')) || (has('N') && has('S'))) return { p: ['st1', 'st2', 'st3'][h % 3], q: (has('E') ? 0 : 1) + ((h >> 3) & 1) * 2 };
+    for (let q = 0; q < 4; q++) if (has(RT_TURN[q]) && has(RT_TURN[(q + 1) % 4])) return { p: h & 4 ? 'cn2' : 'cn1', q }; // E+S turned q times
+  }
+  const one = [...d][0] || 'E';
+  return { p: 'end', q: turnOf(one) };
+}
+// The mask a tile is cut to, in its own unturned frame: the road's exact line, so the painted edges
+// always meet the next tile's at the middle of each side whatever the painting does near its border.
+function rtMaskPath(m, p, C) {
+  const H = C / 2;
+  m.beginPath();
+  if (p === 'cn1' || p === 'cn2') { m.moveTo(C + 2, H); m.lineTo(C, H); m.arc(C, C, H, -Math.PI / 2, -Math.PI, true); m.lineTo(H, C + 2); return; }
+  if (p === 'end') { m.moveTo(C + 2, H); m.lineTo(H, H); return; }
+  m.moveTo(-2, H); m.lineTo(C + 2, H); // straights, T and crossroads run across
+  if (p === 'tj' || p === 'x4') { m.moveTo(H, H); m.lineTo(H, C + 2); }
+  if (p === 'x4') { m.moveTo(H, H); m.lineTo(H, -2); }
+}
+const RT_CUT = new Map();
+// One road square as it will sit on the screen, made at its exact device pixels: the painted tile,
+// turned, then cut to the road's shape with a soft edge.
+function rtTile(n, p, q, flip, L, w, h) {
+  const k = `${n}|${q}|${flip}|${L.join(',')}|${w}x${h}`;
+  if (RT_CUT.has(k)) return RT_CUT.get(k);
+  const img = ART[n];
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const m = cv.getContext('2d');
+  if (!m) return null;
+  const C = CELL;
+  const local = () => {
+    m.setTransform(L[0], L[1], L[2], L[3], L[4], L[5]);
+    m.translate(C / 2, C / 2); m.rotate((q * Math.PI) / 2); if (flip) m.scale(1, -1); m.translate(-C / 2, -C / 2);
+  };
+  // the cut: three widths of the road's line, soft at the very edge
+  local();
+  m.lineJoin = 'round'; m.lineCap = p === 'end' ? 'round' : 'butt'; m.strokeStyle = '#fff';
+  rtMaskPath(m, p, C);
+  for (const [wd, a] of [[0.76, 0.22], [0.7, 0.5], [0.64, 1]]) { m.globalAlpha = a; m.lineWidth = C * wd; m.stroke(); }
+  m.globalAlpha = 1;
+  // the painting, through the cut
+  m.globalCompositeOperation = 'source-in';
+  const dw = Math.round(Math.hypot(L[0], L[1]) * C);
+  const bm = dw < img.naturalWidth ? prepared(n, dw, dw) : null;
+  m.imageSmoothingEnabled = true; m.imageSmoothingQuality = 'high';
+  m.drawImage(bm || mip(n, img, dw), 0, 0, C, C);
+  m.globalCompositeOperation = 'source-over';
+  if (!bm && dw < img.naturalWidth) return cv; // not kept: made again once the exact copy arrives
+  RT_CUT.set(k, cv);
+  while (RT_CUT.size > 400) RT_CUT.delete(RT_CUT.keys().next().value);
+  return cv;
+}
+function drawRoadTiles(g) {
+  const se = rtSet || rtSeason(), M = g.getTransform();
+  const cells = [...roadLinks().values()];
+  // Past the gate the road runs on off the board, straight, for as far as the screen shows.
+  const [gc, gr] = S.road[0] || GATE;
+  if (S.road.length) for (let c = gc + 1; c <= gc + 6; c++) cells.push({ c, r: gr, d: new Set(['E', 'W']) });
+  for (const { c, r, d } of cells) {
+    const { p, q } = rtPiece(d, c, r);
+    const n = `rd-${se}-${p}`;
+    if (!ready(n)) continue;
+    const x = c * CELL, y = TOP + r * CELL;
+    // where the square lands in device pixels, snapped to whole pixels so neighbours meet exactly
+    const pts = [[x, y], [x + CELL, y], [x, y + CELL], [x + CELL, y + CELL]].map(([u, v]) => [M.a * u + M.c * v + M.e, M.b * u + M.d * v + M.f]);
+    const L0 = Math.round(Math.min(...pts.map((t) => t[0]))), T0 = Math.round(Math.min(...pts.map((t) => t[1])));
+    const R0 = Math.round(Math.max(...pts.map((t) => t[0]))), B0 = Math.round(Math.max(...pts.map((t) => t[1])));
+    const w = R0 - L0, h = B0 - T0;
+    if (w < 1 || h < 1 || R0 < -w || L0 > g.canvas.width + w) continue;
+    // the square's own frame inside its little canvas
+    const ox = M.a * x + M.c * y + M.e - L0, oy = M.b * x + M.d * y + M.f - T0;
+    const flip = p.startsWith('st') && (hash(r, c) & 2) ? 1 : 0;
+    const tile = rtTile(n, p, q, flip, [M.a, M.b, M.c, M.d, ox, oy], w, h);
+    if (!tile) continue;
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(tile, L0, T0); g.restore();
+  }
+}
 // Is (x, y) within r of the road through pts?
 function nearRoad(x, y, pts, r) {
   for (let i = 1; i < pts.length; i++) {
@@ -3090,7 +3239,8 @@ function nearRoad(x, y, pts, r) {
   }
   return false;
 }
-// part: 'edge' (the worn earth round it), 'top' (the dirt, tufts and stones) or both. avoid: another
+// part: 'edge' (the worn earth round it), 'top' (the dirt, tufts and stones), 'tufts' (only the tufts and
+// stones, for the painted tiles) or all. avoid: another
 // way's points, whose dirt this way's tufts and stones keep off.
 function drawRoad(g, pts = roadPoints(), part = 'all', avoid = null) {
   if (pts.length < 2) return;
@@ -3101,6 +3251,8 @@ function drawRoad(g, pts = roadPoints(), part = 'all', avoid = null) {
     g.lineWidth = w; g.strokeStyle = style; g.stroke();
     g.restore();
   };
+  let tile = null;
+  if (part !== 'tufts') {
   let dirt = C.road;
   // The dirt is drawn in code at the screen's own pixel size, so it stays sharp at any zoom (Eric,
   // 20 Dec: the old 128-pixel picture was stretched several times over and looked blurry).
@@ -3128,7 +3280,7 @@ function drawRoad(g, pts = roadPoints(), part = 'all', avoid = null) {
   // Eric's painted ground for the season (sheet 12), its cart grooves turned to run along each straight
   // stretch of road; the corners take the grain of the stretch before them.
   const ground = GROUND[Math.min(3, S.season || 0)];
-  const tile = ready(ground) && g.createPattern && typeof DOMMatrix !== 'undefined' ? ART[ground] : null;
+  tile = ready(ground) && g.createPattern && typeof DOMMatrix !== 'undefined' ? ART[ground] : null;
   if (tile) {
     // Eric's painted road (sheet 12), straightened into a strip whose ruts run its length (kit
     // tools/strip.py), and laid along each straight stretch like boards end to end (Eric, 20 Dec: the
@@ -3182,6 +3334,7 @@ function drawRoad(g, pts = roadPoints(), part = 'all', avoid = null) {
     stroke(13, 'rgba(52,36,20,0.14)');
     stroke(10.5, dirt);
     stroke(6, 'rgba(255,236,205,0.07)');
+  }
   }
   // Stones and tufts, placed the same way every time from the road's own squares.
   for (let i = 1; i < pts.length; i++) {
